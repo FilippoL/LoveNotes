@@ -13,13 +13,17 @@ service cloud.firestore {
     function myPairId() { return get(userPath(me())).data.pairId; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
     function shortString(v, max) { return v is string && v.size() <= max; }
+    function throttlePath(uid) { return /databases/$(database)/documents/users/$(uid)/private/throttle; }
+    // Without a server, this is the rate limit: the write must also move the
+    // caller's throttle record, which only moves every 20 seconds.
+    function stamped() { return getAfter(throttlePath(me())).data.lastAt == request.time; }
 
     match /users/{uid} {
       // Unpaired users are private: a null pairId must never match another null.
       allow get: if signedIn() && (uid == me()
         || (resource.data.pairId != null && resource.data.pairId == myPairId()));
 
-      allow create: if signedIn() && uid == me()
+      allow create: if verified() && uid == me() && stamped()
         && request.resource.data.keys().hasOnly(['email', 'displayName', 'publicKey', 'pairId', 'activeInvite', 'createdAt'])
         && request.resource.data.keys().hasAll(['email', 'displayName', 'publicKey', 'pairId', 'activeInvite', 'createdAt'])
         && request.resource.data.email == request.auth.token.email
@@ -29,18 +33,25 @@ service cloud.firestore {
         && request.resource.data.activeInvite == null
         && request.resource.data.createdAt == request.time;
 
-      allow update: if signedIn() && (
-        (uid == me() && changed().hasOnly(['displayName'])
-          && shortString(request.resource.data.displayName, 50))
-        || (uid == me() && resource.data.pairId == null && changed().hasOnly(['activeInvite'])
-          && (request.resource.data.activeInvite == null || shortString(request.resource.data.activeInvite, 40)))
+      allow update: if verified() && (
+        (uid == me() && resource.data.pairId == null && changed().hasOnly(['activeInvite'])
+          && (request.resource.data.activeInvite == null
+            ? resource.data.activeInvite != null
+            : shortString(request.resource.data.activeInvite, 40) && stamped() && oldInviteGone()))
         // "Start over": a new key only while unpaired.
-        || (uid == me() && resource.data.pairId == null && changed().hasOnly(['publicKey', 'activeInvite'])
+        || (uid == me() && resource.data.pairId == null && changed().hasAll(['publicKey'])
+          && changed().hasOnly(['publicKey', 'activeInvite'])
           && shortString(request.resource.data.publicKey, 64)
-          && request.resource.data.activeInvite == null)
+          && request.resource.data.activeInvite == null && stamped())
         || joinsNewPair()
         || leavesPair()
       );
+
+      // Replacing an invite deletes the previous one, so they cannot pile up.
+      function oldInviteGone() {
+        return resource.data.activeInvite == null
+          || !existsAfter(invitePath(resource.data.activeInvite));
+      }
 
       // Both users are updated by one of them, in the batch that creates the pair.
       function joinsNewPair() {
@@ -64,10 +75,25 @@ service cloud.firestore {
 
       match /private/keyBackup {
         allow get: if signedIn() && uid == me();
-        allow create, update: if signedIn() && uid == me()
+        allow create, update: if verified() && uid == me() && stamped()
           && request.resource.data.keys().hasOnly(['salt', 'nonce', 'box', 'n', 'r', 'p'])
-          && shortString(request.resource.data.box, 200);
+          && shortString(request.resource.data.box, 200)
+          && shortString(request.resource.data.salt, 40)
+          && shortString(request.resource.data.nonce, 40);
         allow delete: if signedIn() && uid == me() && !existsAfter(userPath(uid));
+      }
+
+      match /private/throttle {
+        allow get: if signedIn() && uid == me();
+        allow create: if verified() && uid == me() && validStamp();
+        allow update: if verified() && uid == me() && validStamp()
+          && request.time >= resource.data.lastAt + duration.value(20, 's');
+        allow delete: if signedIn() && uid == me() && !existsAfter(userPath(uid));
+
+        function validStamp() {
+          return request.resource.data.keys().hasOnly(['lastAt'])
+            && request.resource.data.lastAt == request.time;
+        }
       }
 
       // Cooldown: the record only moves forward, and only dies with the account.
@@ -90,7 +116,7 @@ service cloud.firestore {
       // get only: codes can never be listed.
       allow get: if verified();
 
-      allow create: if verified()
+      allow create: if verified() && stamped()
         && code.size() >= 20 && code.size() <= 40
         && request.resource.data.keys().hasOnly(['uid', 'displayName', 'publicKey', 'createdAt'])
         && request.resource.data.uid == me()
@@ -135,6 +161,7 @@ service cloud.firestore {
 
       // Breakup step 1: stop new cards while they are being deleted.
       allow update: if signedIn() && me() in resource.data.members
+        && resource.data.status == 'active'
         && changed().hasOnly(['status']) && request.resource.data.status == 'ending';
 
       // Breakup step 2: the pair and both memberships go together.
@@ -148,12 +175,12 @@ service cloud.firestore {
       allow read: if signedIn() && resource.data.pairId == myPairId();
 
       // Fixed slot ids cap each person at 100 cards per pairing.
-      allow create: if signedIn()
+      allow create: if verified() && stamped()
         && request.resource.data.keys().hasOnly(['pairId', 'creatorId', 'type', 'isRead', 'revealed', 'createdAt'])
         && request.resource.data.pairId == myPairId()
         && request.resource.data.creatorId == me()
         && cardId.matches('^' + request.resource.data.pairId + '_' + me() + '_([0-9]|[1-9][0-9])$')
-        && request.resource.data.type in ['text', 'voice']
+        && request.resource.data.type in ['text', 'voice', 'photo']
         && request.resource.data.isRead == false
         && request.resource.data.revealed == false
         && request.resource.data.createdAt == request.time
@@ -164,7 +191,7 @@ service cloud.firestore {
         && resource.data.pairId == myPairId()
         && resource.data.creatorId != me()
         && resource.data.creatorId in get(pairPath(resource.data.pairId)).data.members
-        && (drawn() || returnedToDeck());
+        && (drawn() || returnedToDeck() || reacted());
 
       function drawn() {
         return changed().hasOnly(['isRead', 'revealed'])
@@ -175,8 +202,16 @@ service cloud.firestore {
           && getAfter(drawPath(me())).data.cardId == cardId;
       }
 
+      // One reaction per note, sealed like the note itself.
+      function reacted() {
+        return changed().hasOnly(['reaction'])
+          && !('reaction' in resource.data)
+          && resource.data.revealed == true
+          && shortString(request.resource.data.reaction, 400);
+      }
+
       function returnedToDeck() {
-        return changed().hasOnly(['isRead'])
+        return changed().hasOnly(['isRead']) && resource.data.isRead == true
           && request.resource.data.isRead == false
           && resource.data.revealed == true;
       }
