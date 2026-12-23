@@ -1,10 +1,11 @@
 // Must come first: TweetNaCl looks for a random source when it is imported.
 import 'react-native-get-random-values';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { Button, Note, Screen } from './components/ui';
 import ConnectScreen from './app/ConnectScreen';
 import CreateCardScreen from './app/CreateCardScreen';
 import HomeScreen from './app/HomeScreen';
@@ -14,15 +15,32 @@ import RegisterScreen from './app/RegisterScreen';
 import SettingsScreen from './app/SettingsScreen';
 import ViewCardScreen from './app/ViewCardScreen';
 import { SessionProvider, useSession } from './contexts/Session';
+import { logOut } from './services/account';
 import { findUpdate } from './services/release';
 import type { RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const hidden = { headerShown: false };
 
+function Loading() {
+  const [slow, setSlow] = useState(false);
+  const { user } = useSession();
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 10000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <Screen>
+      <ActivityIndicator style={{ flex: 1 }} size="large" color="#6366f1" />
+      {slow && <Note>Still loading. Check your internet connection.</Note>}
+      {slow && user && <Button link label="Log out" onPress={() => logOut()} />}
+    </Screen>
+  );
+}
+
 function Navigator() {
   const { phase } = useSession();
-  if (phase === 'loading') return <ActivityIndicator style={{ flex: 1 }} size="large" color="#6366f1" />;
+  if (phase === 'loading') return <Loading />;
 
   // Which screens exist follows from the session, so nothing navigates by hand.
   return (
