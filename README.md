@@ -27,7 +27,7 @@ mean nobody, including whoever runs the database, swapped a key.
 
 ## Develop
 
-Needs Node 22 or later, Java 21 for the rules emulator, and the Android SDK to run
+Needs Node 22 or later, Java 25 for the rules emulator, and the Android SDK to run
 on a device. Expo Go is not supported.
 
 ```bash
