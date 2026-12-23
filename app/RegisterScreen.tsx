@@ -24,7 +24,7 @@ export default function RegisterScreen({ navigation }: any) {
       <Input placeholder="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" />
       <Input placeholder="Confirm password" value={again} onChangeText={setAgain} secureTextEntry autoComplete="new-password" />
       <Button label="Create account" busy={busy} disabled={!email || password.length < 6} onPress={submit} />
-      <Button link label="I already have an account" onPress={() => navigation.navigate('Login')} />
+      <Button variant="link" label="I already have an account" onPress={() => navigation.navigate('Login')} />
     </Screen>
   );
 }

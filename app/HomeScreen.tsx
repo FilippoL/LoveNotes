@@ -1,27 +1,43 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Image, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { Alert } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Button, COLORS, confirm, Note, Screen, Title, useAction } from '../components/ui';
-import { errorMessage } from '../services/errors';
+import { Button, confirm, Note, Row, Screen, Tile, Title, useAction } from '../components/ui';
+import { useTheme } from '../components/theme';
 import { useSession } from '../contexts/Session';
 import * as cards from '../services/cards';
+import { errorMessage } from '../services/errors';
+import { markSeen, scheduleDrawReady, startAlerts } from '../services/notify';
 import { breakup } from '../services/partner';
 import type { Card } from '../types';
 
 export default function HomeScreen({ navigation }: any) {
   const { phase, profile, partner, link, keyMismatch } = useSession();
-  const [recent, setRecent] = useState<Card[]>([]);
+  const { colors } = useTheme();
+  const [theirs, setTheirs] = useState<Card[]>([]);
   const [readyAt, setReadyAt] = useState(0);
   const [now, setNow] = useState(Date.now());
   const { busy, run } = useAction();
 
+  useEffect(() => {
+    startAlerts().catch(() => {}); // alerts are a bonus, never a blocker
+  }, []);
+
+  useEffect(() => {
+    if (!link) return;
+    return cards.watchCards(link.pairId, link.partnerId, (next) => {
+      setTheirs(next);
+      if (next[0]) markSeen(link.pairId, next[0].createdAt.getTime());
+    });
+  }, [link]);
+
   const load = useCallback(() => {
     if (!link) return;
-    Promise.all([cards.partnerCards(link), cards.cooldownRemaining(link.uid)])
-      .then(([theirs, remaining]) => {
-        setRecent(theirs.filter((card) => card.revealed).slice(0, 5));
+    cards
+      .cooldownRemaining(link.uid)
+      .then((remaining) => {
         setNow(Date.now());
         setReadyAt(Date.now() + remaining);
+        scheduleDrawReady(remaining).catch(() => {});
       })
       .catch((error) => Alert.alert('Could not load', errorMessage(error)));
   }, [link]);
@@ -34,14 +50,14 @@ export default function HomeScreen({ navigation }: any) {
     return () => clearInterval(timer);
   }, [waiting > 0]);
 
-  const settings = <Button link label="Settings" onPress={() => navigation.navigate('Settings')} />;
+  const settings = <Button variant="link" label="Settings" icon="settings-outline" onPress={() => navigation.navigate('Settings')} />;
 
   if (phase === 'ending') {
     return (
       <Screen>
         <Title>Breakup not finished</Title>
-        <Note>The connection is closing. Finish removing the shared cards.</Note>
-        <Button label="Finish" color={COLORS.danger} busy={busy} onPress={() => run(() => breakup(profile!.pairId!))} />
+        <Note>The connection is closing. Finish removing the shared notes.</Note>
+        <Button label="Finish" danger busy={busy} onPress={() => run(() => breakup(profile!.pairId!))} />
         {settings}
       </Screen>
     );
@@ -52,15 +68,15 @@ export default function HomeScreen({ navigation }: any) {
       <Screen>
         <Title>Your partner's key changed</Title>
         <Note>
-          Cards cannot be trusted. Talk to your partner first. If neither of you expected this,
+          Notes cannot be trusted. Talk to your partner first. If neither of you expected this,
           disconnect and pair again.
         </Note>
         <Button
           label="Disconnect"
-          color={COLORS.danger}
+          danger
           busy={busy}
           onPress={() =>
-            confirm('Disconnect?', 'All shared cards are permanently deleted.', 'Disconnect', () =>
+            confirm('Disconnect?', 'All shared notes are permanently deleted.', 'Disconnect', () =>
               run(() => breakup(profile!.pairId!)),
             )
           }
@@ -74,54 +90,29 @@ export default function HomeScreen({ navigation }: any) {
     run(async () => {
       const id = await cards.drawCard(link!);
       if (id) navigation.navigate('ViewCard', { cardId: id });
-      else Alert.alert('No cards yet', 'Your partner has not written one.');
-      load();
+      else Alert.alert('Nothing yet', 'Your partner has not written a note.');
     });
 
-  const blocked = busy || waiting > 0;
+  const unread = theirs.filter((card) => !card.revealed).length;
+  const detail = waiting
+    ? `Again in ${Math.floor(waiting / 60)}m ${waiting % 60}s`
+    : unread ? `${unread} waiting for you` : 'Revisit one of your notes';
 
   return (
     <Screen>
       <Title>Hello, {profile?.displayName || profile?.email.split('@')[0]}</Title>
       <Note>Connected with {partner?.displayName || partner?.email}</Note>
-
-      <TouchableOpacity accessibilityRole="button" style={styles.action} onPress={() => navigation.navigate('CreateCard')}>
-        <Image source={require('../assets/icons/writecard.png')} style={styles.icon} resizeMode="contain" />
-        <Text style={styles.actionText}>Write a note</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityState={{ disabled: blocked }}
-        style={[styles.action, styles.draw, blocked && styles.disabled]}
-        disabled={blocked}
+      <Tile icon="create-outline" label="Write a note" color={colors.primary} onPress={() => navigation.navigate('CreateCard')} />
+      <Tile
+        icon="mail-open-outline"
+        label="Draw a note"
+        detail={detail}
+        color={colors.second}
+        disabled={busy || waiting > 0}
         onPress={draw}
-      >
-        <Image source={require('../assets/icons/pickcard.png')} style={styles.icon} resizeMode="contain" />
-        <Text style={styles.actionText}>Draw a note</Text>
-        {waiting > 0 && (
-          <Text style={styles.wait}>{Math.floor(waiting / 60)}m {waiting % 60}s</Text>
-        )}
-      </TouchableOpacity>
-
-      {recent.map((card) => (
-        <Button
-          link
-          key={card.id}
-          label={`${card.type === 'voice' ? 'Voice note' : 'Note'} from ${card.createdAt.toLocaleDateString()}`}
-          onPress={() => navigation.navigate('ViewCard', { cardId: card.id })}
-        />
-      ))}
+      />
+      <Row icon="time-outline" title="History" detail="Notes received and written" onPress={() => navigation.navigate('History')} />
       {settings}
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  action: { backgroundColor: COLORS.primary, borderRadius: 24, padding: 24, alignItems: 'center' },
-  draw: { backgroundColor: COLORS.draw },
-  disabled: { opacity: 0.5 },
-  icon: { width: 120, height: 120, tintColor: '#fff' },
-  actionText: { color: '#fff', fontSize: 24, fontWeight: '700' },
-  wait: { color: '#fff', marginTop: 4 },
-});

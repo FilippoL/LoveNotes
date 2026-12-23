@@ -2,14 +2,14 @@ import React, { useRef, useState } from 'react';
 import { Alert, Share, StyleSheet, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import QRCode from 'react-native-qrcode-svg';
-import { Button, Input, Note, Screen, Title, useAction } from '../components/ui';
+import { Button, Heading, Input, Note, Screen, Title, useAction } from '../components/ui';
+import { useTheme } from '../components/theme';
 import { useSession } from '../contexts/Session';
-import { resendVerification } from '../services/account';
-import { auth } from '../services/firebase';
 import { acceptInvite, createInvite } from '../services/partner';
 
 export default function ConnectScreen({ navigation }: any) {
-  const { profile, emailVerified, refreshVerification } = useSession();
+  const { profile } = useSession();
+  const { colors } = useTheme();
   const [invite, setInvite] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [scanning, setScanning] = useState(false);
@@ -26,22 +26,6 @@ export default function ConnectScreen({ navigation }: any) {
   };
 
   const connect = (text: string) => joining.run(() => acceptInvite(profile!, text));
-
-  if (!emailVerified) {
-    return (
-      <Screen>
-        <Title>Confirm your email</Title>
-        <Note>Open the link we sent to {profile?.email}, then continue.</Note>
-        <Button label="I have confirmed it" busy={joining.busy} onPress={() => joining.run(async () => {
-          await refreshVerification();
-          // Without this the button looks dead when the link has not been opened yet.
-          if (!auth.currentUser?.emailVerified) throw new Error('Not confirmed yet. Open the link in the email, then try again.');
-        })} />
-        <Button link label="Send the link again" onPress={() => creating.run(resendVerification)} />
-        <Button link label="Settings" onPress={() => navigation.navigate('Settings')} />
-      </Screen>
-    );
-  }
 
   if (scanning) {
     return (
@@ -68,22 +52,27 @@ export default function ConnectScreen({ navigation }: any) {
       <Note>One of you creates an invite, the other scans or types it.</Note>
       {invite ? (
         <View style={styles.invite}>
-          <QRCode value={invite} size={220} />
-          <Text selectable style={styles.code}>{invite}</Text>
-          <Button label="Share invite" onPress={() => Share.share({ message: `Join me on LoveNotes: ${invite}` })} />
+          {/* Scanners need dark on light, in either theme. */}
+          <View style={styles.qr}>
+            <QRCode value={invite} size={220} />
+          </View>
+          <Text selectable style={[styles.code, { color: colors.text }]}>{invite}</Text>
+          <Button label="Share invite" icon="share-outline" onPress={() => Share.share({ message: `Join me on LoveNotes: ${invite}` })} />
           <Note>Valid for 7 days, for one person.</Note>
         </View>
       ) : (
         <Button
           label="Create invite"
+          icon="qr-code-outline"
           busy={creating.busy}
           onPress={() => creating.run(async () => setInvite(await createInvite(profile!)))}
         />
       )}
+      <Heading>I have an invite</Heading>
       <Input placeholder="Partner's invite code" value={code} onChangeText={setCode} />
       <Button label="Connect" busy={joining.busy} disabled={!code.trim()} onPress={() => connect(code)} />
-      <Button link label="Scan QR code" onPress={scan} />
-      <Button link label="Settings" onPress={() => navigation.navigate('Settings')} />
+      <Button variant="outline" label="Scan QR code" icon="camera-outline" onPress={scan} />
+      <Button variant="link" label="Settings" onPress={() => navigation.navigate('Settings')} />
     </Screen>
   );
 }
@@ -91,5 +80,6 @@ export default function ConnectScreen({ navigation }: any) {
 const styles = StyleSheet.create({
   scanner: { flex: 1 },
   invite: { alignItems: 'center', gap: 12 },
+  qr: { backgroundColor: '#fff', padding: 16, borderRadius: 14 },
   code: { fontFamily: 'monospace', textAlign: 'center' },
 });

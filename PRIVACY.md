@@ -11,23 +11,28 @@ In Google Firebase (Authentication and Firestore):
 - your public key, and your private key encrypted with your passphrase;
 - which account you are paired with;
 - your notes, encrypted on your phone before upload;
-- for each note: who wrote it, whether it is text or voice, when it was made and
-  whether it has been drawn;
-- the time of your last draw.
+- for each note: who wrote it, whether it is text, voice or a photo, when it was
+  made, whether it has been drawn and whether it was answered;
+- the time of your last draw and of your last write (to limit abuse).
 
 On your phone: your private key, and your partner's public key.
 
 ## Who can read it
 
 Note contents can be read only by you and your partner. The person running this
-service can see the other data listed above, but not the text or audio of your
-notes. Your passphrase is never sent anywhere. A weak passphrase can be guessed
+service can see the other data listed above, but not the text, audio, photos or
+replies. Your passphrase is never sent anywhere. A weak passphrase can be guessed
 by someone who obtains the database, so choose a long one.
 
 ## Other services
 
 At start-up the app asks GitHub whether a newer version exists. Google and
 GitHub see your IP address as with any internet request.
+
+## Alerts
+
+Alerts are made on your phone. To notice a new note, the app asks Firestore about
+every 15 minutes. No push service is used.
 
 ## Deleting your data
 

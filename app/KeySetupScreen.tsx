@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, COLORS, confirm, Input, Note, Screen, Title, useAction } from '../components/ui';
+import { Button, confirm, Input, Note, Screen, Title, useAction } from '../components/ui';
 import { useSession } from '../contexts/Session';
 import { logOut, restoreKey, setUpAccount, startOver } from '../services/account';
 import { MIN_PASSPHRASE } from '../services/crypto';
@@ -51,8 +51,8 @@ export default function KeySetupScreen() {
         onPress={submit}
       />
       {busy && <Note>Protecting your key. This can take a little while.</Note>}
-      {restoring && !fresh && <Button link color={COLORS.danger} label="I forgot my passphrase" onPress={askStartOver} />}
-      <Button link label="Log out" onPress={() => run(logOut)} />
+      {restoring && !fresh && <Button variant="link" danger label="I forgot my passphrase" onPress={askStartOver} />}
+      <Button variant="link" label="Log out" onPress={() => run(logOut)} />
     </Screen>
   );
 }

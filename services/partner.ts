@@ -4,6 +4,7 @@ import {
 import { db } from './firebase';
 import { fingerprint, formatInvite, newInviteCode, parseInvite } from './crypto';
 import { pinPartnerKey } from './keys';
+import { commitStamped } from './throttle';
 import type { Profile } from '../types';
 
 export async function createInvite(me: Profile): Promise<string> {
@@ -17,7 +18,7 @@ export async function createInvite(me: Profile): Promise<string> {
     publicKey: me.publicKey,
     createdAt: serverTimestamp(),
   });
-  await batch.commit();
+  await commitStamped(batch, me.uid);
   return formatInvite(code, me.publicKey);
 }
 
@@ -58,8 +59,8 @@ export async function acceptInvite(me: Profile, text: string): Promise<void> {
 /** Deletes the pair and every card in it. Safe to run again if interrupted. */
 export async function breakup(pairId: string): Promise<void> {
   const pairRef = doc(db, 'pairs', pairId);
-  await updateDoc(pairRef, { status: 'ending' });
-  const members: string[] = (await getDocFromServer(pairRef)).data()!.members;
+  const { members, status } = (await getDocFromServer(pairRef)).data()!;
+  if (status !== 'ending') await updateDoc(pairRef, { status: 'ending' });
 
   const cards = (await getDocsFromServer(query(collection(db, 'cards'), where('pairId', '==', pairId)))).docs;
   for (let i = 0; i < cards.length; i += 200) {

@@ -4,6 +4,7 @@
     "slug": "lovenotes",
     "version": "1.0.0",
     "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "scheme": "lovenotes",
     "android": {
@@ -12,7 +13,7 @@
       "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#6366f1"
+        "backgroundColor": "#8E2C3B"
       },
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -44,7 +45,17 @@
           "savePhotosPermission": "LoveNotes saves note images to your gallery."
         }
       ],
-      "react-native-quick-crypto"
+      "react-native-quick-crypto",
+      "expo-background-task",
+      "expo-notifications",
+      "expo-local-authentication",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "LoveNotes attaches the photo you choose to a note.",
+          "cameraPermission": "LoveNotes takes the photo for your note and scans invite codes."
+        }
+      ]
     ]
   }
 }
