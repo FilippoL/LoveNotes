@@ -1,7 +1,7 @@
 // Must come first: TweetNaCl looks for a random source when it is imported.
 import 'react-native-get-random-values';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking } from 'react-native';
+import { ActivityIndicator, Alert, Appearance, Linking } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -21,6 +21,9 @@ import type { RootStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const hidden = { headerShown: false };
+
+// The screens are white, so system dialogs and suggestions must not follow the phone's dark mode.
+Appearance.setColorScheme('light');
 
 function Loading() {
   const [slow, setSlow] = useState(false);

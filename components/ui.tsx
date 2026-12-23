@@ -4,6 +4,7 @@ import {
   TextInputProps, TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { errorMessage } from '../services/errors';
 
 export const COLORS = { primary: '#6366f1', draw: '#8b5cf6', danger: '#ef4444', text: '#333', muted: '#666' };
 
@@ -31,6 +32,7 @@ export const Input = (props: TextInputProps) => (
   <TextInput
     style={[styles.input, props.multiline && styles.multiline]}
     accessibilityLabel={props.placeholder}
+    placeholderTextColor={COLORS.muted}
     autoCapitalize="none"
     {...props}
   />
@@ -44,7 +46,7 @@ export function useAction() {
     try {
       await action();
     } catch (error: any) {
-      Alert.alert('Something went wrong', error.message ?? String(error));
+      Alert.alert('Something went wrong', errorMessage(error));
     } finally {
       setBusy(false);
     }

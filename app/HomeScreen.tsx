@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Button, COLORS, confirm, Note, Screen, Title, useAction } from '../components/ui';
+import { errorMessage } from '../services/errors';
 import { useSession } from '../contexts/Session';
 import * as cards from '../services/cards';
 import { breakup } from '../services/partner';
@@ -22,7 +23,7 @@ export default function HomeScreen({ navigation }: any) {
         setNow(Date.now());
         setReadyAt(Date.now() + remaining);
       })
-      .catch((error) => Alert.alert('Could not load', error.message));
+      .catch((error) => Alert.alert('Could not load', errorMessage(error)));
   }, [link]);
   useFocusEffect(load);
 

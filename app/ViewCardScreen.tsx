@@ -6,6 +6,7 @@ import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
 import { Button, COLORS, confirm, Screen, useAction } from '../components/ui';
+import { errorMessage } from '../services/errors';
 import { useSession } from '../contexts/Session';
 import { decrypt, deleteCard, getCard } from '../services/cards';
 import { encodeBase64, encodeUTF8 } from '../services/crypto';
@@ -37,7 +38,7 @@ export default function ViewCardScreen({ route, navigation }: any) {
       }
       setCard(loaded.card);
     })().catch((error) => {
-      Alert.alert('Could not open this card', error.message);
+      Alert.alert('Could not open this card', errorMessage(error));
       navigation.goBack();
     });
     // The decrypted recording does not stay on disk.
