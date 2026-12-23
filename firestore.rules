@@ -1,139 +1,206 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper functions
-    function isAuthenticated() {
-      return request.auth != null;
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function pairPath(pid) { return /databases/$(database)/documents/pairs/$(pid); }
+    function invitePath(code) { return /databases/$(database)/documents/invites/$(code); }
+    function drawPath(uid) { return /databases/$(database)/documents/users/$(uid)/private/draw; }
+    function cardPath(id) { return /databases/$(database)/documents/cards/$(id); }
+    function bodyPath(id) { return /databases/$(database)/documents/cards/$(id)/content/body; }
+    function myPairId() { return get(userPath(me())).data.pairId; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function shortString(v, max) { return v is string && v.size() <= max; }
+
+    match /users/{uid} {
+      // Unpaired users are private: a null pairId must never match another null.
+      allow get: if signedIn() && (uid == me()
+        || (resource.data.pairId != null && resource.data.pairId == myPairId()));
+
+      allow create: if signedIn() && uid == me()
+        && request.resource.data.keys().hasOnly(['email', 'displayName', 'publicKey', 'pairId', 'activeInvite', 'createdAt'])
+        && request.resource.data.keys().hasAll(['email', 'displayName', 'publicKey', 'pairId', 'activeInvite', 'createdAt'])
+        && request.resource.data.email == request.auth.token.email
+        && shortString(request.resource.data.displayName, 50)
+        && shortString(request.resource.data.publicKey, 64)
+        && request.resource.data.pairId == null
+        && request.resource.data.activeInvite == null
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if signedIn() && (
+        (uid == me() && changed().hasOnly(['displayName'])
+          && shortString(request.resource.data.displayName, 50))
+        || (uid == me() && resource.data.pairId == null && changed().hasOnly(['activeInvite'])
+          && (request.resource.data.activeInvite == null || shortString(request.resource.data.activeInvite, 40)))
+        // "Start over": a new key only while unpaired.
+        || (uid == me() && resource.data.pairId == null && changed().hasOnly(['publicKey', 'activeInvite'])
+          && shortString(request.resource.data.publicKey, 64)
+          && request.resource.data.activeInvite == null)
+        || joinsNewPair()
+        || leavesPair()
+      );
+
+      // Both users are updated by one of them, in the batch that creates the pair.
+      function joinsNewPair() {
+        let pid = request.resource.data.pairId;
+        return changed().hasOnly(['pairId', 'activeInvite'])
+          && resource.data.pairId == null && pid is string
+          && request.resource.data.activeInvite == null
+          && !exists(pairPath(pid))
+          && getAfter(pairPath(pid)).data.members.hasAll([uid, me()]);
+      }
+
+      function leavesPair() {
+        let pid = resource.data.pairId;
+        return changed().hasOnly(['pairId'])
+          && pid != null && request.resource.data.pairId == null
+          && get(pairPath(pid)).data.members.hasAll([uid, me()])
+          && !existsAfter(pairPath(pid));
+      }
+
+      allow delete: if signedIn() && uid == me() && resource.data.pairId == null;
+
+      match /private/keyBackup {
+        allow get: if signedIn() && uid == me();
+        allow create, update: if signedIn() && uid == me()
+          && request.resource.data.keys().hasOnly(['salt', 'nonce', 'box', 'n', 'r', 'p'])
+          && shortString(request.resource.data.box, 200);
+        allow delete: if signedIn() && uid == me() && !existsAfter(userPath(uid));
+      }
+
+      // Cooldown: the record only moves forward, and only dies with the account.
+      match /private/draw {
+        allow get: if signedIn() && uid == me();
+        allow create: if signedIn() && uid == me() && validDraw();
+        allow update: if signedIn() && uid == me() && validDraw()
+          && request.time >= resource.data.lastDrawAt + duration.value(15, 'm');
+        allow delete: if signedIn() && uid == me() && !existsAfter(userPath(uid));
+
+        function validDraw() {
+          return request.resource.data.keys().hasOnly(['lastDrawAt', 'cardId'])
+            && request.resource.data.lastDrawAt == request.time
+            && shortString(request.resource.data.cardId, 80);
+        }
+      }
     }
-    
-    function getUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+
+    match /invites/{code} {
+      // get only: codes can never be listed.
+      allow get: if verified();
+
+      allow create: if verified()
+        && code.size() >= 20 && code.size() <= 40
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'publicKey', 'createdAt'])
+        && request.resource.data.uid == me()
+        && shortString(request.resource.data.displayName, 50)
+        && request.resource.data.createdAt == request.time
+        && getAfter(userPath(me())).data.publicKey == request.resource.data.publicKey
+        && getAfter(userPath(me())).data.activeInvite == code
+        && getAfter(userPath(me())).data.pairId == null;
+
+      allow delete: if signedIn() && (resource.data.uid == me() || usedByMyNewPair());
+
+      function usedByMyNewPair() {
+        let pid = getAfter(userPath(me())).data.pairId;
+        return pid != null && getAfter(pairPath(pid)).data.invite == code;
+      }
     }
-    
-    function getUserPairId() {
-      let userData = getUserData();
-      return userData.partnerId;
-    }
-    
-    function isUserInPair(pairId) {
-      return getUserPairId() == pairId;
-    }
-    
-    // Helper function to check if updating partner connection fields
-    function isPartnerConnectionUpdate() {
-      let affectedKeys = request.resource.data.diff(resource.data).affectedKeys();
-      return affectedKeys.hasOnly(['partnerId', 'connectionStatus']) 
-             || affectedKeys.hasOnly(['partnerId']) 
-             || affectedKeys.hasOnly(['connectionStatus']);
-    }
-    
-    // Helper function to check if user is in a pair with the target user
-    // Pair IDs are created as sorted userIds: "userId1_userId2" where userId1 < userId2
-    function isInPairWith(targetUserId) {
-      let currentUserId = request.auth.uid;
-      // Sort IDs to match pairId format (alphabetically sorted)
-      let pairId = currentUserId < targetUserId 
-                   ? currentUserId + '_' + targetUserId
-                   : targetUserId + '_' + currentUserId;
-      let pairDoc = get(/databases/$(database)/documents/pairs/$(pairId));
-      // Check if pair exists and includes both users (for pairing)
-      let pairExists = pairDoc != null 
-                       && (pairDoc.data.user1Id == currentUserId || pairDoc.data.user2Id == currentUserId)
-                       && (pairDoc.data.user1Id == targetUserId || pairDoc.data.user2Id == targetUserId);
-      // For breakup: check if target user's current partnerId matches the expected pairId
-      // and we're setting partnerId to null
-      let targetUserPartnerId = resource.data.partnerId;
-      let isBreakup = targetUserPartnerId != null 
-                      && targetUserPartnerId == pairId
-                      && request.resource.data.partnerId == null;
-      return pairExists || isBreakup;
-    }
-    
-    // Users collection
-    match /users/{userId} {
-      // Allow authenticated users to read user documents (needed for pairing checks)
-      // Users can read their own document or other users' documents
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() 
-                    && request.auth.uid == userId
-                    && request.resource.data.keys().hasAll(['email', 'publicKey'])
-                    && request.resource.data.email is string
-                    && request.resource.data.publicKey is string;
-      allow update: if isAuthenticated() 
-                    && (
-                      // User can update their own document (except publicKey)
-                      (request.auth.uid == userId
-                       && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['publicKey']))
-                      ||
-                      // User can update partner's document when setting up/breaking up a pair
-                      (request.auth.uid != userId
-                       && isPartnerConnectionUpdate()
-                       && isInPairWith(userId))
-                    );
-    }
-    
-    // Pairs collection
+
     match /pairs/{pairId} {
-      allow read: if isAuthenticated() && isUserInPair(pairId);
-      allow create: if isAuthenticated() 
-                    && request.resource.data.keys().hasAll(['user1Id', 'user2Id', 'createdAt'])
-                    && (request.resource.data.user1Id == request.auth.uid 
-                        || request.resource.data.user2Id == request.auth.uid);
-      allow update: if isAuthenticated() && isUserInPair(pairId);
-      allow delete: if isAuthenticated() && isUserInPair(pairId);
+      allow get: if signedIn() && me() in resource.data.members;
+
+      allow create: if verified()
+        && pairId.matches('^[A-Za-z0-9]{20}$')
+        && request.resource.data.keys().hasOnly(['members', 'invite', 'status', 'createdAt'])
+        && request.resource.data.members.size() == 2
+        && request.resource.data.members[1] == me()
+        && request.resource.data.members[0] != me()
+        && request.resource.data.status == 'active'
+        && request.resource.data.createdAt == request.time
+        && validInvite(request.resource.data.members[0], request.resource.data.invite);
+
+      function validInvite(inviter, code) {
+        let invite = get(invitePath(code)).data;
+        return invite.uid == inviter
+          && request.time < invite.createdAt + duration.value(7, 'd')
+          && get(userPath(inviter)).data.activeInvite == code
+          && get(userPath(inviter)).data.pairId == null
+          && get(userPath(me())).data.pairId == null
+          && getAfter(userPath(inviter)).data.pairId == pairId
+          && getAfter(userPath(me())).data.pairId == pairId
+          && !existsAfter(invitePath(code));
+      }
+
+      // Breakup step 1: stop new cards while they are being deleted.
+      allow update: if signedIn() && me() in resource.data.members
+        && changed().hasOnly(['status']) && request.resource.data.status == 'ending';
+
+      // Breakup step 2: the pair and both memberships go together.
+      allow delete: if signedIn() && me() in resource.data.members
+        && resource.data.status == 'ending'
+        && getAfter(userPath(resource.data.members[0])).data.pairId == null
+        && getAfter(userPath(resource.data.members[1])).data.pairId == null;
     }
-    
-    // Cards collection
+
     match /cards/{cardId} {
-      allow read: if isAuthenticated() 
-                  && resource.data.pairId == getUserPairId();
-      allow create: if isAuthenticated() 
-                    && request.resource.data.keys().hasAll(['pairId', 'creatorId', 'encryptedContent', 'contentType', 'createdAt', 'isRead'])
-                    && request.resource.data.creatorId == request.auth.uid
-                    && request.resource.data.pairId == getUserPairId()
-                    && request.resource.data.contentType in ['text', 'voice']
-                    && request.resource.data.isRead == false;
-      allow update: if isAuthenticated() 
-                    && resource.data.pairId == getUserPairId()
-                    && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['encryptedContent', 'creatorId', 'pairId']));
-      allow delete: if false; // Cards are never deleted, only marked as read
-    }
-    
-    // Draw history collection - structure: drawHistory/{pairId}/draws/{drawId}
-    match /drawHistory/{pairId}/draws/{drawId} {
-      allow read: if isAuthenticated() && isUserInPair(pairId);
-      allow create: if isAuthenticated() 
-                    && request.resource.data.keys().hasAll(['cardId', 'drawnAt', 'viewedBy'])
-                    && request.resource.data.viewedBy == request.auth.uid
-                    && isUserInPair(pairId);
-    }
-    
-    // Helper function to check if user is accepting an invite (pair exists with invite creator)
-    function isAcceptingInvite(inviteCreatorId) {
-      let currentUserId = request.auth.uid;
-      // Sort IDs to match pairId format
-      let pairId = currentUserId < inviteCreatorId 
-                   ? currentUserId + '_' + inviteCreatorId
-                   : inviteCreatorId + '_' + currentUserId;
-      let pairDoc = get(/databases/$(database)/documents/pairs/$(pairId));
-      return pairDoc != null 
-             && (pairDoc.data.user1Id == currentUserId || pairDoc.data.user2Id == currentUserId)
-             && (pairDoc.data.user1Id == inviteCreatorId || pairDoc.data.user2Id == inviteCreatorId);
-    }
-    
-    // Invite codes collection
-    match /inviteCodes/{codeId} {
-      allow read: if isAuthenticated(); // Anyone authenticated can read invite codes
-      allow create: if isAuthenticated() 
-                    && request.resource.data.keys().hasAll(['code', 'publicKey', 'userId', 'createdAt'])
-                    && request.resource.data.userId == request.auth.uid
-                    && request.resource.data.publicKey is string
-                    && request.resource.data.code is string;
-      // Allow creator to delete, or allow deletion if user is accepting the invite (pair exists)
-      allow delete: if isAuthenticated() 
-                    && (resource.data.userId == request.auth.uid // Creator can delete
-                        || isAcceptingInvite(resource.data.userId)); // Accepter can delete after pairing
+      allow read: if signedIn() && resource.data.pairId == myPairId();
+
+      // Fixed slot ids cap each person at 100 cards per pairing.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['pairId', 'creatorId', 'type', 'isRead', 'revealed', 'createdAt'])
+        && request.resource.data.pairId == myPairId()
+        && request.resource.data.creatorId == me()
+        && cardId.matches('^' + request.resource.data.pairId + '_' + me() + '_([0-9]|[1-9][0-9])$')
+        && request.resource.data.type in ['text', 'voice']
+        && request.resource.data.isRead == false
+        && request.resource.data.revealed == false
+        && request.resource.data.createdAt == request.time
+        && get(pairPath(request.resource.data.pairId)).data.status == 'active'
+        && existsAfter(bodyPath(cardId));
+
+      allow update: if signedIn()
+        && resource.data.pairId == myPairId()
+        && resource.data.creatorId != me()
+        && (drawn() || returnedToDeck());
+
+      function drawn() {
+        return changed().hasOnly(['isRead', 'revealed'])
+          && resource.data.isRead == false
+          && request.resource.data.isRead == true
+          && request.resource.data.revealed == true
+          && getAfter(drawPath(me())).data.lastDrawAt == request.time
+          && getAfter(drawPath(me())).data.cardId == cardId;
+      }
+
+      function returnedToDeck() {
+        return changed().hasOnly(['isRead'])
+          && request.resource.data.isRead == false
+          && resource.data.revealed == true;
+      }
+
+      allow delete: if signedIn() && resource.data.pairId == myPairId()
+        && (resource.data.creatorId == me()
+          || get(pairPath(resource.data.pairId)).data.status == 'ending');
+
+      match /content/body {
+        // Unreadable to the partner until drawn, so the cooldown cannot be skipped.
+        allow get: if signedIn() && resource.data.pairId == myPairId()
+          && (resource.data.creatorId == me() || get(cardPath(cardId)).data.revealed == true);
+
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['pairId', 'creatorId', 'data'])
+          && request.resource.data.creatorId == me()
+          && request.resource.data.pairId == myPairId()
+          && getAfter(cardPath(cardId)).data.creatorId == me()
+          && getAfter(cardPath(cardId)).data.pairId == request.resource.data.pairId
+          && shortString(request.resource.data.data, 600000);
+
+        allow delete: if signedIn() && resource.data.pairId == myPairId()
+          && (resource.data.creatorId == me()
+            || get(pairPath(resource.data.pairId)).data.status == 'ending');
+      }
     }
   }
 }
-

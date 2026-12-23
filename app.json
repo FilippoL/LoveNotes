@@ -18,6 +18,10 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "scheme": "lovenotes"
+    "scheme": "lovenotes",
+    "plugins": [
+      "expo-audio",
+      "expo-secure-store"
+    ]
   }
 }
