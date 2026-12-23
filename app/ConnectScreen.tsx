@@ -5,6 +5,7 @@ import QRCode from 'react-native-qrcode-svg';
 import { Button, Input, Note, Screen, Title, useAction } from '../components/ui';
 import { useSession } from '../contexts/Session';
 import { resendVerification } from '../services/account';
+import { auth } from '../services/firebase';
 import { acceptInvite, createInvite } from '../services/partner';
 
 export default function ConnectScreen({ navigation }: any) {
@@ -31,7 +32,11 @@ export default function ConnectScreen({ navigation }: any) {
       <Screen>
         <Title>Confirm your email</Title>
         <Note>Open the link we sent to {profile?.email}, then continue.</Note>
-        <Button label="I have confirmed it" busy={joining.busy} onPress={() => joining.run(refreshVerification)} />
+        <Button label="I have confirmed it" busy={joining.busy} onPress={() => joining.run(async () => {
+          await refreshVerification();
+          // Without this the button looks dead when the link has not been opened yet.
+          if (!auth.currentUser?.emailVerified) throw new Error('Not confirmed yet. Open the link in the email, then try again.');
+        })} />
         <Button link label="Send the link again" onPress={() => creating.run(resendVerification)} />
         <Button link label="Settings" onPress={() => navigation.navigate('Settings')} />
       </Screen>
