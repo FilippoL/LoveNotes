@@ -27,8 +27,8 @@ Cloud Functions, Firebase Storage, Android developer verification.
 
 ## Constraints
 
-- Spark plan limits apply (about 1 GiB stored, 50k reads and 20k writes per
-  day). If someone exhausts them the app stops for the day. It never bills.
+- Spark plan limits apply. Reads (50k) and writes (20k) reset daily; storage
+  (about 1 GiB) is a total for all users. It never bills.
 - Firestore documents are capped at 1 MiB.
 - No existing data or Firebase project, so no migration.
 
@@ -121,6 +121,28 @@ whole with `getAfter`.
 - Rules and indexes are deployed by hand, not on push.
 - `functions/`, `storage.rules`, `eas.json` and unused dependencies are removed.
   README and memory-bank are updated to match.
+
+## Added after audit
+
+These override anything above that disagrees.
+
+- Email verification is required to create an invite or pair.
+- One active invite per user (`activeInvite`), expiry 7 days from server time.
+- At most 100 cards per person per pairing: ids are `{pairId}_{uid}_{0-99}`.
+  Creators can delete their own cards. Field sizes are capped.
+- Unpaired users' documents are readable only by themselves.
+- The draw record can only be deleted together with the account.
+- The recipient may return revealed cards to unread; `revealed` never reverts.
+- Breakup marks the pair `ending`, deletes cards and bodies, then unpairs.
+  Either member can resume it.
+- Losing phone and passphrase: "Start over" breaks up and creates a new key.
+- Sign-up resumes if the user document is missing. Deletion asks for the
+  password first.
+- scrypt N=2^15, r=8, p=3 as a floor, stored with the backup.
+- Invite fingerprint is 128 bits; the partner's key is pinned on the phone.
+- CI re-signs the APK with the release key and sets `versionCode`.
+- The app checks GitHub Releases at launch and offers the update.
+- No draw history collection: recent cards are the revealed ones.
 
 ## Build order
 
