@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getApps, initializeApp } from 'firebase/app';
 // getReactNativePersistence exists in the React Native bundle but not in the typings.
-// @ts-expect-error
+// @ts-expect-error missing from the typings
 import { getAuth, initializeAuth, getReactNativePersistence } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
