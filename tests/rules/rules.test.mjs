@@ -16,6 +16,9 @@ const profile = (uid) => ({
   pairId: null, activeInvite: null, createdAt: serverTimestamp(),
 });
 const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+const stamp = (b, d, uid) => b.set(doc(d, 'users', uid, 'private', 'throttle'), { lastAt: serverTimestamp() });
+// Pretend the last write was long ago, so a test is not slowed by the rate limit.
+const rest = (uid) => seed((s) => deleteDoc(doc(s, 'users', uid, 'private', 'throttle')));
 
 before(async () => {
   env = await initializeTestEnvironment({
@@ -31,8 +34,10 @@ beforeEach(async () => {
   });
 });
 
-function invite(uid = 'ann', code = CODE, d = db(uid)) {
+async function invite(uid = 'ann', code = CODE, d = db(uid)) {
+  await rest(uid);
   const b = writeBatch(d);
+  stamp(b, d, uid);
   b.update(doc(d, 'users', uid), { activeInvite: code });
   b.set(doc(d, 'invites', code), { uid, displayName: uid, publicKey: `key-${uid}`, createdAt: serverTimestamp() });
   return b.commit();
@@ -51,11 +56,13 @@ async function paired() {
   await accept();
 }
 const cardId = (uid, slot = 0) => `${PID}_${uid}_${slot}`;
-function addCard(uid, slot = 0, data = 'cipher') {
+async function addCard(uid, slot = 0, data = 'cipher', type = 'text') {
+  await rest(uid);
   const d = db(uid);
   const id = cardId(uid, slot);
   const b = writeBatch(d);
-  b.set(doc(d, 'cards', id), { pairId: PID, creatorId: uid, type: 'text', isRead: false, revealed: false, createdAt: serverTimestamp() });
+  stamp(b, d, uid);
+  b.set(doc(d, 'cards', id), { pairId: PID, creatorId: uid, type, isRead: false, revealed: false, createdAt: serverTimestamp() });
   b.set(doc(d, 'cards', id, 'content', 'body'), { pairId: PID, creatorId: uid, data });
   return b.commit();
 }
@@ -71,6 +78,7 @@ const body = (uid, id) => getDoc(doc(db(uid), 'cards', id, 'content', 'body'));
 test('sign-up writes own profile and backup only', async () => {
   const d = db('new');
   const b = writeBatch(d);
+  stamp(b, d, 'new');
   b.set(doc(d, 'users', 'new'), profile('new'));
   b.set(doc(d, 'users', 'new', 'private', 'keyBackup'), { salt: 's', nonce: 'n', box: 'b', n: 32768, r: 8, p: 3 });
   await assertSucceeds(b.commit());
@@ -212,4 +220,56 @@ test('cards left behind cannot be drawn by a pair without their creator', async 
   await assertSucceeds(accept('bob', 'eve'));
   await assertFails(draw('bob', cardId('ann')));
   await assertFails(body('bob', cardId('ann')));
+});
+
+test('nothing is written before the email is confirmed', async () => {
+  const d = db('new', false);
+  const b = writeBatch(d);
+  stamp(b, d, 'new');
+  b.set(doc(d, 'users', 'new'), profile('new'));
+  await assertFails(b.commit());
+  await assertFails(setDoc(doc(d, 'users', 'new', 'private', 'throttle'), { lastAt: serverTimestamp() }));
+});
+
+test('new notes and invites are rate limited', async () => {
+  await paired();
+  await addCard('ann', 0);
+  const d = db('ann');
+  const again = (withStamp) => {
+    const b = writeBatch(d);
+    if (withStamp) stamp(b, d, 'ann');
+    b.set(doc(d, 'cards', cardId('ann', 1)), { pairId: PID, creatorId: 'ann', type: 'text', isRead: false, revealed: false, createdAt: serverTimestamp() });
+    b.set(doc(d, 'cards', cardId('ann', 1), 'content', 'body'), { pairId: PID, creatorId: 'ann', data: 'x' });
+    return b.commit();
+  };
+  await assertFails(again(true));
+  await assertFails(again(false));
+  await assertFails(deleteDoc(doc(d, 'users', 'ann', 'private', 'throttle')));
+  await seed((s) => updateDoc(doc(s, 'users', 'ann', 'private', 'throttle'), { lastAt: Timestamp.fromMillis(Date.now() - 30e3) }));
+  await assertSucceeds(again(true));
+});
+
+test('old invites cannot be left behind, and no-op writes are refused', async () => {
+  await invite();
+  await assertFails(invite('ann', 'e'.repeat(22)));
+  await assertFails(updateDoc(doc(db('bob'), 'users', 'bob'), { activeInvite: null }));
+  await assertFails(updateDoc(doc(db('bob'), 'users', 'bob'), { displayName: 'x' }));
+});
+
+test('photo notes are allowed, other types are not', async () => {
+  await paired();
+  await assertSucceeds(addCard('ann', 0, 'cipher', 'photo'));
+  await assertFails(addCard('ann', 1, 'cipher', 'video'));
+});
+
+test('only the reader reacts, once, to a revealed note', async () => {
+  await paired();
+  await addCard('ann', 0);
+  const react = (uid, reaction) => updateDoc(doc(db(uid), 'cards', cardId('ann')), { reaction });
+  await assertFails(react('bob', 'sealed'));
+  await assertSucceeds(draw('bob', cardId('ann')));
+  await assertFails(react('ann', 'sealed'));
+  await assertFails(react('bob', 'x'.repeat(401)));
+  await assertSucceeds(react('bob', 'sealed'));
+  await assertFails(react('bob', 'other'));
 });
