@@ -128,7 +128,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   if (user === undefined) phase = 'loading';
   else if (!user) phase = 'signedOut';
   else if (data === undefined || myKey === undefined) phase = 'loading';
-  else if (!profile) phase = emailVerified ? 'needsSetup' : 'needsVerification';
+  else if (!emailVerified && !pairId) phase = 'needsVerification';
+  else if (!profile) phase = 'needsSetup';
   else if (!myKey) phase = 'needsKey';
   else if (!pairId) phase = 'unpaired';
   else if (pair?.status === 'ending') phase = 'ending';

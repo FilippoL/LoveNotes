@@ -16,7 +16,8 @@ const profile = (uid) => ({
   pairId: null, activeInvite: null, createdAt: serverTimestamp(),
 });
 const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
-const stamp = (b, d, uid) => b.set(doc(d, 'users', uid, 'private', 'throttle'), { lastAt: serverTimestamp() });
+const stamp = (b, d, uid, target = 'key') =>
+  b.set(doc(d, 'users', uid, 'private', 'throttle'), { lastAt: serverTimestamp(), target });
 // Pretend the last write was long ago, so a test is not slowed by the rate limit.
 const rest = (uid) => seed((s) => deleteDoc(doc(s, 'users', uid, 'private', 'throttle')));
 
@@ -37,7 +38,7 @@ beforeEach(async () => {
 async function invite(uid = 'ann', code = CODE, d = db(uid)) {
   await rest(uid);
   const b = writeBatch(d);
-  stamp(b, d, uid);
+  stamp(b, d, uid, code);
   b.update(doc(d, 'users', uid), { activeInvite: code });
   b.set(doc(d, 'invites', code), { uid, displayName: uid, publicKey: `key-${uid}`, createdAt: serverTimestamp() });
   return b.commit();
@@ -61,7 +62,7 @@ async function addCard(uid, slot = 0, data = 'cipher', type = 'text') {
   const d = db(uid);
   const id = cardId(uid, slot);
   const b = writeBatch(d);
-  stamp(b, d, uid);
+  stamp(b, d, uid, id);
   b.set(doc(d, 'cards', id), { pairId: PID, creatorId: uid, type, isRead: false, revealed: false, createdAt: serverTimestamp() });
   b.set(doc(d, 'cards', id, 'content', 'body'), { pairId: PID, creatorId: uid, data });
   return b.commit();
@@ -228,7 +229,7 @@ test('nothing is written before the email is confirmed', async () => {
   stamp(b, d, 'new');
   b.set(doc(d, 'users', 'new'), profile('new'));
   await assertFails(b.commit());
-  await assertFails(setDoc(doc(d, 'users', 'new', 'private', 'throttle'), { lastAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(d, 'users', 'new', 'private', 'throttle'), { lastAt: serverTimestamp(), target: 'key' }));
 });
 
 test('new notes and invites are rate limited', async () => {
@@ -237,7 +238,7 @@ test('new notes and invites are rate limited', async () => {
   const d = db('ann');
   const again = (withStamp) => {
     const b = writeBatch(d);
-    if (withStamp) stamp(b, d, 'ann');
+    if (withStamp) stamp(b, d, 'ann', cardId('ann', 1));
     b.set(doc(d, 'cards', cardId('ann', 1)), { pairId: PID, creatorId: 'ann', type: 'text', isRead: false, revealed: false, createdAt: serverTimestamp() });
     b.set(doc(d, 'cards', cardId('ann', 1), 'content', 'body'), { pairId: PID, creatorId: 'ann', data: 'x' });
     return b.commit();
@@ -272,4 +273,47 @@ test('only the reader reacts, once, to a revealed note', async () => {
   await assertFails(react('bob', 'x'.repeat(401)));
   await assertSucceeds(react('bob', 'sealed'));
   await assertFails(react('bob', 'other'));
+});
+
+test('one stamp buys one note', async () => {
+  await paired();
+  await rest('ann');
+  const d = db('ann');
+  const b = writeBatch(d);
+  stamp(b, d, 'ann', cardId('ann', 0));
+  for (const slot of [0, 1]) {
+    b.set(doc(d, 'cards', cardId('ann', slot)), { pairId: PID, creatorId: 'ann', type: 'text', isRead: false, revealed: false, createdAt: serverTimestamp() });
+    b.set(doc(d, 'cards', cardId('ann', slot), 'content', 'body'), { pairId: PID, creatorId: 'ann', data: 'x' });
+  }
+  await assertFails(b.commit());
+});
+
+test('a body cannot be written again after the note exists', async () => {
+  await paired();
+  await addCard('ann');
+  const ref = doc(db('ann'), 'cards', cardId('ann'), 'content', 'body');
+  await assertSucceeds(deleteDoc(ref));
+  await assertFails(setDoc(ref, { pairId: PID, creatorId: 'ann', data: 'swapped' }));
+});
+
+test('records cannot be created and deleted in a loop', async () => {
+  const draws = (verified) => setDoc(doc(db('new', verified), 'users', 'new', 'private', 'draw'), { lastDrawAt: serverTimestamp(), cardId: 'x' });
+  await assertFails(draws(false));
+  await assertFails(draws(true));
+  const own = doc(db('new'), 'users', 'new', 'private', 'throttle');
+  await assertSucceeds(setDoc(own, { lastAt: serverTimestamp(), target: 'key' }));
+  await assertFails(deleteDoc(own));
+  await seed((s) => updateDoc(doc(s, 'users', 'new', 'private', 'throttle'), { lastAt: Timestamp.fromMillis(Date.now() - 30e3) }));
+  await assertSucceeds(deleteDoc(own));
+  await assertFails(deleteDoc(doc(db('new', false), 'cards', 'x', 'content', 'body')));
+});
+
+test('clearing the active invite deletes the invite too', async () => {
+  await invite();
+  await assertFails(updateDoc(doc(db('ann'), 'users', 'ann'), { activeInvite: null }));
+  const d = db('ann');
+  const b = writeBatch(d);
+  b.delete(doc(d, 'invites', CODE));
+  b.update(doc(d, 'users', 'ann'), { activeInvite: null });
+  await assertSucceeds(b.commit());
 });

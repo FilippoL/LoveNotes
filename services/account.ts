@@ -7,7 +7,8 @@ import { auth, db } from './firebase';
 import * as crypto from './crypto';
 import * as keys from './keys';
 import { breakup } from './partner';
-import { commitStamped } from './throttle';
+import { commitStamped, waitTurn } from './throttle';
+import { stopAlerts } from './notify';
 import type { Profile } from '../types';
 
 export const signIn = (email: string, password: string) =>
@@ -86,6 +87,8 @@ export async function deleteAccount(me: Profile, password: string): Promise<void
   // Ask first: Firebase refuses to delete a stale session after the data is already gone.
   await reauthenticate(password);
   if (me.pairId) await breakup(me.pairId);
+  // The throttle record can only be deleted once it is 20 seconds old.
+  await waitTurn(me.uid);
   const batch = writeBatch(db);
   if (me.activeInvite) batch.delete(doc(db, 'invites', me.activeInvite));
   batch.delete(doc(db, 'users', me.uid, 'private', 'draw'));
@@ -94,5 +97,6 @@ export async function deleteAccount(me: Profile, password: string): Promise<void
   batch.delete(doc(db, 'users', me.uid));
   await batch.commit();
   await keys.deleteSecretKey(me.uid);
+  await stopAlerts().catch(() => {});
   await deleteUser(user);
 }

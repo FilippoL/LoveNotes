@@ -39,7 +39,6 @@ export default function CreateCardScreen({ navigation }: any) {
 
   // The unsealed recording must not outlive this screen.
   const recorded = useRef<string | null>(null);
-  recorded.current = uri;
   useEffect(() => () => remove(recorded.current), []);
 
   useEffect(() => {
@@ -57,6 +56,7 @@ export default function CreateCardScreen({ navigation }: any) {
       setLevels([]);
       stopping.current = false;
       await recorder.prepareToRecordAsync();
+      recorded.current = recorder.uri; // known now, so leaving mid-recording cleans up too
       recorder.record();
     });
 

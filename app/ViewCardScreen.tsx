@@ -31,9 +31,15 @@ export default function ViewCardScreen({ route, navigation }: any) {
   const files = useRef<string[]>([]);
   const { busy, run } = useAction();
 
+  const gone = useRef(false);
+  const discard = (file: string) => FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {});
+
   // Nothing unsealed stays on disk after leaving.
   useEffect(
-    () => () => files.current.forEach((file) => FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {})),
+    () => () => {
+      gone.current = true;
+      files.current.forEach(discard);
+    },
     [],
   );
 
@@ -41,6 +47,7 @@ export default function ViewCardScreen({ route, navigation }: any) {
     const file = `${FileSystem.cacheDirectory}${name}`;
     files.current.push(file);
     await FileSystem.writeAsStringAsync(file, base64, { encoding: 'base64' });
+    if (gone.current) await discard(file); // left while it was being written
     return file;
   };
 
