@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
-import { sharedKey } from '../services/crypto';
+import { publicKeyOf, safetyCode, sharedKey } from '../services/crypto';
 import * as keys from '../services/keys';
 import type { Link } from '../services/cards';
 import type { Profile } from '../types';
@@ -24,6 +24,7 @@ interface Session {
   link: Link | null;
   emailVerified: boolean;
   keyMismatch: boolean;
+  safety: string | null; // compared by the partners out of band
   refreshKey: () => Promise<void>;
   refreshVerification: () => Promise<void>;
 }
@@ -116,6 +117,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         : null,
     [uid, pairId, partnerId, partnerKey, myKey, trusted],
   );
+  const safety = useMemo(
+    () => (link && myKey && partnerKey ? safetyCode(publicKeyOf(myKey), partnerKey) : null),
+    [link, myKey, partnerKey],
+  );
   const keyMismatch = pinOk?.pairId === pairId && pinOk?.ok === false;
 
   let phase: Phase;
@@ -139,6 +144,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         link,
         emailVerified,
         keyMismatch,
+        safety,
         refreshKey,
         refreshVerification,
       }}
