@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Button, confirm, Note, Row, Screen, Tile, Title, useAction } from '../components/ui';
 import { useTheme } from '../components/theme';
@@ -8,6 +8,7 @@ import * as cards from '../services/cards';
 import { errorMessage } from '../services/errors';
 import { markSeen, scheduleDrawReady, startAlerts } from '../services/notify';
 import { breakup } from '../services/partner';
+import { COOLDOWN_MS } from '../services/timing';
 import type { Card } from '../types';
 
 export default function HomeScreen({ navigation }: any) {
@@ -24,10 +25,22 @@ export default function HomeScreen({ navigation }: any) {
 
   useEffect(() => {
     if (!link) return;
-    return cards.watchCards(link.pairId, link.partnerId, (next) => {
+    let newest: number | null = null;
+    // Only what is on screen counts as seen; a listener also runs in the background.
+    const mark = () => {
+      if (newest !== null && AppState.currentState === 'active') markSeen(link.pairId, newest);
+    };
+    const stop = cards.watchCards(link.pairId, link.partnerId, (next, fromCache) => {
       setTheirs(next);
-      if (next[0]) markSeen(link.pairId, next[0].createdAt.getTime());
+      if (fromCache) return;
+      newest = next[0]?.createdAt.getTime() ?? 0;
+      mark();
     });
+    const state = AppState.addEventListener('change', mark);
+    return () => {
+      stop();
+      state.remove();
+    };
   }, [link]);
 
   const load = useCallback(() => {
@@ -89,7 +102,11 @@ export default function HomeScreen({ navigation }: any) {
   const draw = () =>
     run(async () => {
       const id = await cards.drawCard(link!);
-      if (id) navigation.navigate('ViewCard', { cardId: id });
+      if (id) {
+        // Now, not when Home is next seen: the app may be closed after reading.
+        scheduleDrawReady(COOLDOWN_MS).catch(() => {});
+        navigation.navigate('ViewCard', { cardId: id });
+      }
       else Alert.alert('Nothing yet', 'Your partner has not written a note.');
     });
 

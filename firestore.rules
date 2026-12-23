@@ -15,15 +15,19 @@ service cloud.firestore {
     function shortString(v, max) { return v is string && v.size() <= max; }
     function throttlePath(uid) { return /databases/$(database)/documents/users/$(uid)/private/throttle; }
     // Without a server, this is the rate limit: the write must also move the
-    // caller's throttle record, which only moves every 20 seconds.
-    function stamped() { return getAfter(throttlePath(me())).data.lastAt == request.time; }
+    // caller's throttle record, which only moves every 20 seconds. The record
+    // names what it pays for, so one move cannot cover a whole batch.
+    function stamped(target) {
+      let record = getAfter(throttlePath(me())).data;
+      return record.lastAt == request.time && record.target == target;
+    }
 
     match /users/{uid} {
       // Unpaired users are private: a null pairId must never match another null.
       allow get: if signedIn() && (uid == me()
         || (resource.data.pairId != null && resource.data.pairId == myPairId()));
 
-      allow create: if verified() && uid == me() && stamped()
+      allow create: if verified() && uid == me() && stamped('key')
         && request.resource.data.keys().hasOnly(['email', 'displayName', 'publicKey', 'pairId', 'activeInvite', 'createdAt'])
         && request.resource.data.keys().hasAll(['email', 'displayName', 'publicKey', 'pairId', 'activeInvite', 'createdAt'])
         && request.resource.data.email == request.auth.token.email
@@ -36,13 +40,14 @@ service cloud.firestore {
       allow update: if verified() && (
         (uid == me() && resource.data.pairId == null && changed().hasOnly(['activeInvite'])
           && (request.resource.data.activeInvite == null
-            ? resource.data.activeInvite != null
-            : shortString(request.resource.data.activeInvite, 40) && stamped() && oldInviteGone()))
+            ? resource.data.activeInvite != null && oldInviteGone()
+            : shortString(request.resource.data.activeInvite, 40)
+              && stamped(request.resource.data.activeInvite) && oldInviteGone()))
         // "Start over": a new key only while unpaired.
         || (uid == me() && resource.data.pairId == null && changed().hasAll(['publicKey'])
           && changed().hasOnly(['publicKey', 'activeInvite'])
           && shortString(request.resource.data.publicKey, 64)
-          && request.resource.data.activeInvite == null && stamped())
+          && request.resource.data.activeInvite == null && stamped('key') && oldInviteGone())
         || joinsNewPair()
         || leavesPair()
       );
@@ -60,6 +65,7 @@ service cloud.firestore {
           && resource.data.pairId == null && pid is string
           && request.resource.data.activeInvite == null
           && !exists(pairPath(pid))
+          && oldInviteGone()
           && getAfter(pairPath(pid)).data.members.hasAll([uid, me()]);
       }
 
@@ -75,7 +81,7 @@ service cloud.firestore {
 
       match /private/keyBackup {
         allow get: if signedIn() && uid == me();
-        allow create, update: if verified() && uid == me() && stamped()
+        allow create, update: if verified() && uid == me() && stamped('key')
           && request.resource.data.keys().hasOnly(['salt', 'nonce', 'box', 'n', 'r', 'p'])
           && shortString(request.resource.data.box, 200)
           && shortString(request.resource.data.salt, 40)
@@ -88,19 +94,22 @@ service cloud.firestore {
         allow create: if verified() && uid == me() && validStamp();
         allow update: if verified() && uid == me() && validStamp()
           && request.time >= resource.data.lastAt + duration.value(20, 's');
-        allow delete: if signedIn() && uid == me() && !existsAfter(userPath(uid));
+        // Young records stay, or delete and create again would skip the wait.
+        allow delete: if signedIn() && uid == me() && !existsAfter(userPath(uid))
+          && request.time >= resource.data.lastAt + duration.value(20, 's');
 
         function validStamp() {
-          return request.resource.data.keys().hasOnly(['lastAt'])
-            && request.resource.data.lastAt == request.time;
+          return request.resource.data.keys().hasOnly(['lastAt', 'target'])
+            && request.resource.data.lastAt == request.time
+            && shortString(request.resource.data.target, 80);
         }
       }
 
       // Cooldown: the record only moves forward, and only dies with the account.
       match /private/draw {
         allow get: if signedIn() && uid == me();
-        allow create: if signedIn() && uid == me() && validDraw();
-        allow update: if signedIn() && uid == me() && validDraw()
+        allow create: if verified() && uid == me() && exists(userPath(uid)) && validDraw();
+        allow update: if verified() && uid == me() && exists(userPath(uid)) && validDraw()
           && request.time >= resource.data.lastDrawAt + duration.value(15, 'm');
         allow delete: if signedIn() && uid == me() && !existsAfter(userPath(uid));
 
@@ -116,7 +125,7 @@ service cloud.firestore {
       // get only: codes can never be listed.
       allow get: if verified();
 
-      allow create: if verified() && stamped()
+      allow create: if verified() && stamped(code)
         && code.size() >= 20 && code.size() <= 40
         && request.resource.data.keys().hasOnly(['uid', 'displayName', 'publicKey', 'createdAt'])
         && request.resource.data.uid == me()
@@ -175,7 +184,7 @@ service cloud.firestore {
       allow read: if signedIn() && resource.data.pairId == myPairId();
 
       // Fixed slot ids cap each person at 100 cards per pairing.
-      allow create: if verified() && stamped()
+      allow create: if verified() && stamped(cardId)
         && request.resource.data.keys().hasOnly(['pairId', 'creatorId', 'type', 'isRead', 'revealed', 'createdAt'])
         && request.resource.data.pairId == myPairId()
         && request.resource.data.creatorId == me()
@@ -225,7 +234,8 @@ service cloud.firestore {
         allow get: if signedIn() && resource.data.pairId == myPairId()
           && (resource.data.creatorId == me() || get(cardPath(cardId)).data.revealed == true);
 
-        allow create: if signedIn()
+        // Only together with the note itself, never later.
+        allow create: if verified() && stamped(cardId) && !exists(cardPath(cardId))
           && request.resource.data.keys().hasOnly(['pairId', 'creatorId', 'data'])
           && request.resource.data.creatorId == me()
           && request.resource.data.pairId == myPairId()
@@ -234,7 +244,7 @@ service cloud.firestore {
           && shortString(request.resource.data.data, 600000);
 
         // A missing body must not fail a breakup batch.
-        allow delete: if signedIn() && resource == null;
+        allow delete: if verified() && resource == null;
         allow delete: if signedIn() && resource.data.pairId == myPairId()
           && (resource.data.creatorId == me()
             || get(pairPath(resource.data.pairId)).data.status == 'ending');

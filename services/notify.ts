@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as BackgroundTask from 'expo-background-task';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
-import { collection, doc, getDoc, getDocsFromServer, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocsFromServer, limit, orderBy, query, where } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { isNewNote } from './timing';
 
@@ -51,8 +51,15 @@ async function checkForNote() {
   const members: string[] = (await getDoc(doc(db, 'pairs', pairId))).data()?.members ?? [];
   const partner = members.find((member) => member !== uid);
   if (!partner) return;
+  // Only the newest one: reading the whole deck every time would eat the free quota.
   const cards = await getDocsFromServer(
-    query(collection(db, 'cards'), where('pairId', '==', pairId), where('creatorId', '==', partner)),
+    query(
+      collection(db, 'cards'),
+      where('pairId', '==', pairId),
+      where('creatorId', '==', partner),
+      orderBy('createdAt', 'desc'),
+      limit(1),
+    ),
   );
   const newest = Math.max(0, ...cards.docs.map((card) => card.data().createdAt?.toMillis() ?? 0));
   const seen = await AsyncStorage.getItem(seenKey(pairId));

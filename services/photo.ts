@@ -14,7 +14,15 @@ export async function choosePhoto(camera: boolean): Promise<string | null> {
   const result = await open({ mediaTypes: ['images'] });
   if (result.canceled) return null;
   const { uri, width, height } = result.assets[0];
+  try {
+    return await shrink(uri, width, height);
+  } finally {
+    // The picker's unsealed copy. Never touch anything outside our own cache.
+    if (uri.startsWith(FileSystem.cacheDirectory!)) await FileSystem.deleteAsync(uri, { idempotent: true });
+  }
+}
 
+async function shrink(uri: string, width: number, height: number): Promise<string> {
   // Re-encoding also drops the location and other metadata.
   for (const size of SIZES) {
     const context = ImageManipulator.manipulate(uri);

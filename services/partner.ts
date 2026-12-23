@@ -4,6 +4,7 @@ import {
 import { db } from './firebase';
 import { fingerprint, formatInvite, newInviteCode, parseInvite } from './crypto';
 import { pinPartnerKey } from './keys';
+import { scheduleDrawReady } from './notify';
 import { commitStamped } from './throttle';
 import type { Profile } from '../types';
 
@@ -18,7 +19,7 @@ export async function createInvite(me: Profile): Promise<string> {
     publicKey: me.publicKey,
     createdAt: serverTimestamp(),
   });
-  await commitStamped(batch, me.uid);
+  await commitStamped(batch, me.uid, code);
   return formatInvite(code, me.publicKey);
 }
 
@@ -76,4 +77,5 @@ export async function breakup(pairId: string): Promise<void> {
   for (const uid of members) batch.update(doc(db, 'users', uid), { pairId: null });
   batch.delete(pairRef);
   await batch.commit();
+  await scheduleDrawReady(0).catch(() => {});
 }

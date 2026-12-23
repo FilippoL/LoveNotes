@@ -57,11 +57,11 @@ const cardsBy = async (pairId: string, creatorId: string, ...extra: [string, unk
 export const myCards = (link: Link) => cardsBy(link.pairId, link.uid);
 
 /** Live list of one partner's notes. Returns the unsubscribe function. */
-export const watchCards = (pairId: string, creatorId: string, onChange: (cards: Card[]) => void) =>
+export const watchCards = (pairId: string, creatorId: string, onChange: (cards: Card[], fromCache: boolean) => void) =>
   onSnapshot(
     cardsQuery(pairId, creatorId),
-    (snapshot) => onChange(newestFirst(snapshot.docs)),
-    () => onChange([]), // access ends with the pairing
+    (snapshot) => onChange(newestFirst(snapshot.docs), snapshot.metadata.fromCache),
+    () => {}, // access ends with the pairing, which leaves this screen
   );
 
 export async function createCard(link: Link, type: CardType, data: Uint8Array): Promise<void> {
@@ -85,7 +85,7 @@ export async function createCard(link: Link, type: CardType, data: Uint8Array): 
     createdAt: serverTimestamp(),
   });
   batch.set(doc(card, 'content', 'body'), { pairId: link.pairId, creatorId: link.uid, data: sealed });
-  await commitStamped(batch, link.uid);
+  await commitStamped(batch, link.uid, slot);
 }
 
 export async function deleteCard(cardId: string): Promise<void> {
@@ -147,7 +147,12 @@ export async function drawCard(link: Link): Promise<string | null> {
     if (error.code === 'permission-denied') throw new Error('Please wait before drawing again');
     throw error;
   }
-  const stamped = (await getDocFromServer(record)).data()?.lastDrawAt?.toMillis();
-  if (stamped) await AsyncStorage.setItem(OFFSET, String(stamped - Date.now()));
+  // Best effort: the note is drawn, a lost connection here must not look like a failure.
+  try {
+    const stamped = (await getDocFromServer(record)).data()?.lastDrawAt?.toMillis();
+    if (stamped) await AsyncStorage.setItem(OFFSET, String(stamped - Date.now()));
+  } catch {
+    // the countdown falls back to the last known offset
+  }
   return card.id;
 }
