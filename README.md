@@ -1,6 +1,6 @@
 # LoveNotes
 
-A private Android app for two people to exchange text and voice notes, end-to-end
+A private Android app for two people to exchange text, voice and photo notes, end-to-end
 encrypted. Write notes into a deck; your partner draws one every 15 minutes, and
 none repeats until all have been drawn.
 
@@ -19,7 +19,9 @@ browser.
   other's public keys.
 - The private key stays in the Android Keystore. A copy encrypted with your
   passphrase lets you move to a new phone.
-- Limits: 100 notes per person, 200 characters of text, 60 seconds of voice.
+- Limits: 100 notes per person, 200 characters of text, 60 seconds of voice,
+  photos resized to fit. New notes and invites at most every 20 seconds.
+- Alerts are local: the app checks for new notes about every 15 minutes.
 
 The invite proves the inviter's key to the person accepting it, but not the
 reverse. Partners should compare the safety code in Settings once: matching codes

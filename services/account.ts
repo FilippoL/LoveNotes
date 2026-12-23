@@ -2,11 +2,12 @@ import {
   createUserWithEmailAndPassword, deleteUser, EmailAuthProvider, reauthenticateWithCredential,
   sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import * as crypto from './crypto';
 import * as keys from './keys';
 import { breakup } from './partner';
+import { commitStamped } from './throttle';
 import type { Profile } from '../types';
 
 export const signIn = (email: string, password: string) =>
@@ -38,7 +39,7 @@ export async function setUpAccount(passphrase: string, displayName: string): Pro
     createdAt: serverTimestamp(),
   });
   batch.set(backupRef(uid), backup);
-  await batch.commit();
+  await commitStamped(batch, uid);
   await keys.setSecretKey(uid, pair.secretKey);
 }
 
@@ -63,25 +64,33 @@ export async function startOver(me: Profile, passphrase: string): Promise<void> 
   if (me.activeInvite) batch.delete(doc(db, 'invites', me.activeInvite));
   batch.update(doc(db, 'users', me.uid), { publicKey: pair.publicKey, activeInvite: null });
   batch.set(backupRef(me.uid), backup);
-  await batch.commit();
+  await commitStamped(batch, me.uid);
   await keys.setSecretKey(me.uid, pair.secretKey);
 }
 
-export async function changePassphrase(uid: string, passphrase: string): Promise<void> {
+const reauthenticate = (password: string) =>
+  reauthenticateWithCredential(auth.currentUser!, EmailAuthProvider.credential(auth.currentUser!.email!, password));
+
+export async function changePassphrase(uid: string, passphrase: string, password: string): Promise<void> {
+  // An unlocked phone alone must not be enough to replace the backup.
+  await reauthenticate(password);
   const secret = await keys.getSecretKey(uid);
   if (!secret) throw new Error('This phone does not have your key');
-  await setDoc(backupRef(uid), await crypto.wrapKey(secret, passphrase));
+  const batch = writeBatch(db);
+  batch.set(backupRef(uid), await crypto.wrapKey(secret, passphrase));
+  await commitStamped(batch, uid);
 }
 
 export async function deleteAccount(me: Profile, password: string): Promise<void> {
   const user = auth.currentUser!;
   // Ask first: Firebase refuses to delete a stale session after the data is already gone.
-  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email!, password));
+  await reauthenticate(password);
   if (me.pairId) await breakup(me.pairId);
   const batch = writeBatch(db);
   if (me.activeInvite) batch.delete(doc(db, 'invites', me.activeInvite));
   batch.delete(doc(db, 'users', me.uid, 'private', 'draw'));
   batch.delete(backupRef(me.uid));
+  batch.delete(doc(db, 'users', me.uid, 'private', 'throttle'));
   batch.delete(doc(db, 'users', me.uid));
   await batch.commit();
   await keys.deleteSecretKey(me.uid);

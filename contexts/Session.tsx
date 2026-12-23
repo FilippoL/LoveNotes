@@ -10,6 +10,7 @@ import type { Profile } from '../types';
 export type Phase =
   | 'loading'
   | 'signedOut'
+  | 'needsVerification' // nothing is written before the email is confirmed
   | 'needsSetup' // signed in, no profile yet
   | 'needsKey' // profile exists, this phone has no key
   | 'unpaired'
@@ -127,7 +128,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   if (user === undefined) phase = 'loading';
   else if (!user) phase = 'signedOut';
   else if (data === undefined || myKey === undefined) phase = 'loading';
-  else if (!profile) phase = 'needsSetup';
+  else if (!profile) phase = emailVerified ? 'needsSetup' : 'needsVerification';
   else if (!myKey) phase = 'needsKey';
   else if (!pairId) phase = 'unpaired';
   else if (pair?.status === 'ending') phase = 'ending';

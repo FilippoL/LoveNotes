@@ -7,7 +7,7 @@ export interface Profile {
   activeInvite: string | null;
 }
 
-export type CardType = 'text' | 'voice';
+export type CardType = 'text' | 'voice' | 'photo';
 
 export interface Card {
   id: string;
@@ -17,15 +17,18 @@ export interface Card {
   isRead: boolean;
   revealed: boolean;
   createdAt: Date;
+  reaction?: string; // sealed; empty text means a heart
 }
 
 export type RootStackParamList = {
   Login: undefined;
   Register: undefined;
+  Verify: undefined;
   KeySetup: undefined;
   Connect: undefined;
   Home: undefined;
   CreateCard: undefined;
   ViewCard: { cardId: string };
+  History: undefined;
   Settings: undefined;
 };
