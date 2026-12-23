@@ -1,5 +1,8 @@
 import * as c from '../services/crypto';
 
+// Same algorithm; the native module only exists on a device.
+jest.mock('react-native-quick-crypto', () => require('crypto'));
+
 test('partners derive the same key and only they can read', () => {
   const ann = c.generateKeyPair();
   const bob = c.generateKeyPair();
@@ -27,5 +30,8 @@ test('invite codes round trip and fit the rules', () => {
       print: c.fingerprint(publicKey),
     });
   }
+  const code = c.newInviteCode();
+  const shared = `Join me on LoveNotes: ${c.formatInvite(code, publicKey)}`;
+  expect(c.parseInvite(shared).code).toBe(code);
   expect(() => c.parseInvite('abc')).toThrow();
 });

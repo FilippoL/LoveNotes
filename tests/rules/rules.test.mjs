@@ -193,3 +193,23 @@ test('account deletion only when unpaired, taking the draw record with it', asyn
   b.delete(doc(d, 'users', 'bob'));
   await assertSucceeds(b.commit());
 });
+
+test('a creator cannot block the breakup by deleting only a card body', async () => {
+  await paired();
+  await addCard('ann');
+  await assertSucceeds(deleteDoc(doc(db('ann'), 'cards', cardId('ann'), 'content', 'body')));
+  await assertSucceeds(updateDoc(doc(db('bob'), 'pairs', PID), { status: 'ending' }));
+  await assertSucceeds(deleteCards('bob', [cardId('ann')]));
+});
+
+test('cards left behind cannot be drawn by a pair without their creator', async () => {
+  await paired();
+  await addCard('ann');
+  // bob unpairs without deleting anything, then reuses the pair id with a second account
+  await assertSucceeds(updateDoc(doc(db('bob'), 'pairs', PID), { status: 'ending' }));
+  await assertSucceeds(finishBreakup('bob'));
+  await assertSucceeds(invite('eve'));
+  await assertSucceeds(accept('bob', 'eve'));
+  await assertFails(draw('bob', cardId('ann')));
+  await assertFails(body('bob', cardId('ann')));
+});

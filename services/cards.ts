@@ -1,5 +1,5 @@
 import {
-  collection, doc, getDoc, getDocs, query, serverTimestamp, where, writeBatch,
+  collection, doc, getDoc, getDocsFromServer, query, serverTimestamp, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { open, seal } from './crypto';
@@ -34,7 +34,7 @@ const toCard = (id: string, data: any): Card => ({
 });
 
 async function cardsBy(pairId: string, creatorId: string, ...extra: [string, unknown][]) {
-  const snapshot = await getDocs(
+  const snapshot = await getDocsFromServer(
     query(
       collection(db, 'cards'),
       where('pairId', '==', pairId),

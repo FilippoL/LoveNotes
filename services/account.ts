@@ -59,6 +59,8 @@ export async function startOver(me: Profile, passphrase: string): Promise<void> 
   const pair = crypto.generateKeyPair();
   const backup = await crypto.wrapKey(pair.secretKey, passphrase);
   const batch = writeBatch(db);
+  // A paired account has no invite: pairing removed it.
+  if (me.activeInvite) batch.delete(doc(db, 'invites', me.activeInvite));
   batch.update(doc(db, 'users', me.uid), { publicKey: pair.publicKey, activeInvite: null });
   batch.set(backupRef(me.uid), backup);
   await batch.commit();

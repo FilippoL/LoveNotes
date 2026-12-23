@@ -43,7 +43,8 @@
         {
           "savePhotosPermission": "LoveNotes saves note images to your gallery."
         }
-      ]
+      ],
+      "react-native-quick-crypto"
     ]
   }
 }

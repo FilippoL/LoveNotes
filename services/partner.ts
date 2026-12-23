@@ -1,5 +1,5 @@
 import {
-  collection, doc, getDoc, getDocs, query, serverTimestamp, updateDoc, where, writeBatch,
+  collection, doc, getDoc, getDocFromServer, getDocsFromServer, query, serverTimestamp, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { fingerprint, formatInvite, newInviteCode, parseInvite } from './crypto';
@@ -32,6 +32,8 @@ export async function acceptInvite(me: Profile, text: string): Promise<void> {
   }
 
   const pair = doc(collection(db, 'pairs'));
+  // Pin before committing, so the verified key is the one that gets remembered.
+  await pinPartnerKey(pair.id, invite.publicKey);
   const batch = writeBatch(db);
   batch.set(pair, {
     members: [invite.uid, me.uid],
@@ -51,16 +53,15 @@ export async function acceptInvite(me: Profile, text: string): Promise<void> {
     }
     throw error;
   }
-  await pinPartnerKey(pair.id, invite.publicKey);
 }
 
 /** Deletes the pair and every card in it. Safe to run again if interrupted. */
 export async function breakup(pairId: string): Promise<void> {
   const pairRef = doc(db, 'pairs', pairId);
   await updateDoc(pairRef, { status: 'ending' });
-  const members: string[] = (await getDoc(pairRef)).data()!.members;
+  const members: string[] = (await getDocFromServer(pairRef)).data()!.members;
 
-  const cards = (await getDocs(query(collection(db, 'cards'), where('pairId', '==', pairId)))).docs;
+  const cards = (await getDocsFromServer(query(collection(db, 'cards'), where('pairId', '==', pairId)))).docs;
   for (let i = 0; i < cards.length; i += 200) {
     const batch = writeBatch(db);
     for (const card of cards.slice(i, i + 200)) {

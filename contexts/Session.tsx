@@ -36,7 +36,7 @@ function useDoc(path: string | null) {
   const [state, setState] = useState<{ path: string; data: any } | null>(null);
   useEffect(() => {
     if (!path) return;
-    return onSnapshot(
+    const unsubscribe = onSnapshot(
       doc(db, path),
       { includeMetadataChanges: true },
       (snapshot) => {
@@ -47,6 +47,11 @@ function useDoc(path: string | null) {
       // Access ends when a pairing does.
       () => setState({ path, data: null }),
     );
+    // Never reuse an old answer when the same path is opened again.
+    return () => {
+      unsubscribe();
+      setState(null);
+    };
   }, [path]);
   // undefined while loading, null when the document does not exist.
   return state && state.path === path ? state.data : undefined;
@@ -60,7 +65,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(
     () =>
-      onAuthStateChanged(auth, (next) => {
+      onAuthStateChanged(auth, async (next) => {
+        // The rules read email_verified from the token, which can be stale after a restart.
+        if (next?.emailVerified) await next.getIdToken(true).catch(() => {});
         setUser(next);
         setEmailVerified(!!next?.emailVerified);
       }),

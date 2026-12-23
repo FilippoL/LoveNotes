@@ -163,6 +163,7 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.pairId == myPairId()
         && resource.data.creatorId != me()
+        && resource.data.creatorId in get(pairPath(resource.data.pairId)).data.members
         && (drawn() || returnedToDeck());
 
       function drawn() {
@@ -197,6 +198,8 @@ service cloud.firestore {
           && getAfter(cardPath(cardId)).data.pairId == request.resource.data.pairId
           && shortString(request.resource.data.data, 600000);
 
+        // A missing body must not fail a breakup batch.
+        allow delete: if signedIn() && resource == null;
         allow delete: if signedIn() && resource.data.pairId == myPairId()
           && (resource.data.creatorId == me()
             || get(pairPath(resource.data.pairId)).data.status == 'ending');

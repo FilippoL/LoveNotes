@@ -10,7 +10,6 @@ import type { Card } from '../types';
 export default function HomeScreen({ navigation }: any) {
   const { phase, profile, partner, link, keyMismatch } = useSession();
   const [recent, setRecent] = useState<Card[]>([]);
-  const [hasCards, setHasCards] = useState(true);
   const [readyAt, setReadyAt] = useState(0);
   const [now, setNow] = useState(Date.now());
   const { busy, run } = useAction();
@@ -20,7 +19,6 @@ export default function HomeScreen({ navigation }: any) {
     Promise.all([cards.partnerCards(link), cards.cooldownRemaining(link.uid)])
       .then(([theirs, remaining]) => {
         setRecent(theirs.filter((card) => card.revealed).slice(0, 5));
-        setHasCards(theirs.length > 0);
         setNow(Date.now());
         setReadyAt(Date.now() + remaining);
       })
@@ -79,7 +77,7 @@ export default function HomeScreen({ navigation }: any) {
       load();
     });
 
-  const blocked = busy || waiting > 0 || !hasCards;
+  const blocked = busy || waiting > 0;
 
   return (
     <Screen>
