@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, Linking } from 'react-native';
+import { Alert, Linking, StyleSheet, Text } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Button, COLORS, confirm, Input, Note, Screen, Title, useAction } from '../components/ui';
 import { useSession } from '../contexts/Session';
@@ -11,7 +11,7 @@ import { PRIVACY_URL, VERSION } from '../services/release';
 import type { Card } from '../types';
 
 export default function SettingsScreen({ navigation }: any) {
-  const { profile, partner, link } = useSession();
+  const { profile, partner, link, safety } = useSession();
   const [mine, setMine] = useState<Card[]>([]);
   const [passphrase, setPassphrase] = useState('');
   const [password, setPassword] = useState('');
@@ -46,6 +46,17 @@ export default function SettingsScreen({ navigation }: any) {
       <Title>Account</Title>
       <Note>{profile.email}</Note>
       {partner && <Note>Connected with {partner.displayName || partner.email}</Note>}
+
+      {safety && (
+        <>
+          <Title>Safety code</Title>
+          <Text selectable style={styles.safety}>{safety}</Text>
+          <Note>
+            Compare it with your partner, in person or on a call. If both phones show the same code,
+            nobody can read your notes but the two of you. It changes when you pair again.
+          </Note>
+        </>
+      )}
 
       {link && (
         <>
@@ -88,3 +99,7 @@ export default function SettingsScreen({ navigation }: any) {
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  safety: { fontFamily: 'monospace', fontSize: 20, textAlign: 'center', color: COLORS.text },
+});

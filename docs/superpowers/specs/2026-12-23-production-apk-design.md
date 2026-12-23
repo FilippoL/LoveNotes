@@ -140,6 +140,8 @@ These override anything above that disagrees.
   password first.
 - scrypt N=2^15, r=8, p=3 as a floor, stored with the backup.
 - Invite fingerprint is 128 bits; the partner's key is pinned on the phone.
+- Settings shows a 128-bit safety code over both public keys, for partners to
+  compare. It closes the one-way check of the invite.
 - CI re-signs the APK with the release key and sets `versionCode`.
 - The app checks GitHub Releases at launch and offers the update.
 - No draw history collection: recent cards are the revealed ones.

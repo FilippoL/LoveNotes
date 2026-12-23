@@ -87,6 +87,16 @@ export function fingerprint(publicKey: string): string {
   return urlSafe(encodeBase64(nacl.hash(decodeBase64(publicKey)).slice(0, 16)));
 }
 
+/**
+ * Same on both phones only if each holds the other's real key.
+ * Pass your own key as derived on this phone, never as read from the server.
+ */
+export function safetyCode(a: string, b: string): string {
+  const hash = nacl.hash(decodeUTF8([a, b].sort().join('|'))).slice(0, 16);
+  const hex = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return hex.toUpperCase().match(/.{4}/g)!.join(' ');
+}
+
 export function newInviteCode(): string {
   return urlSafe(encodeBase64(nacl.randomBytes(16)));
 }

@@ -21,9 +21,9 @@ browser.
   passphrase lets you move to a new phone.
 - Limits: 100 notes per person, 200 characters of text, 60 seconds of voice.
 
-Known limit: the invite proves the inviter's key to the person accepting it, but
-not the reverse. Whoever controls the database could substitute the accepting
-partner's key before it is first seen.
+The invite proves the inviter's key to the person accepting it, but not the
+reverse. Partners should compare the safety code in Settings once: matching codes
+mean nobody, including whoever runs the database, swapped a key.
 
 ## Develop
 

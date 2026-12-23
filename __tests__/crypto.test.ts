@@ -35,3 +35,11 @@ test('invite codes round trip and fit the rules', () => {
   expect(c.parseInvite(shared).code).toBe(code);
   expect(() => c.parseInvite('abc')).toThrow();
 });
+
+test('safety code matches on both phones and changes with a swapped key', () => {
+  const [ann, bob, eve] = [c.generateKeyPair(), c.generateKeyPair(), c.generateKeyPair()];
+  const code = c.safetyCode(ann.publicKey, bob.publicKey);
+  expect(code).toBe(c.safetyCode(bob.publicKey, ann.publicKey));
+  expect(code).not.toBe(c.safetyCode(ann.publicKey, eve.publicKey));
+  expect(code).toMatch(/^([0-9A-F]{4} ){7}[0-9A-F]{4}$/);
+});
