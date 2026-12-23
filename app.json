@@ -4,24 +4,46 @@
     "slug": "lovenotes",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
-    "assetBundlePatterns": [
-      "**/*"
-    ],
-    "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.lovenotes.app"
-    },
-    "android": {
-      "package": "com.lovenotes.app"
-    },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    },
+    "icon": "./assets/icon.png",
     "scheme": "lovenotes",
+    "android": {
+      "package": "com.lovenotes.app",
+      "versionCode": 1,
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#6366f1"
+      },
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
     "plugins": [
-      "expo-audio",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "LoveNotes records the voice notes you write."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "LoveNotes scans your partner's invite code.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "LoveNotes saves note images to your gallery."
+        }
+      ]
     ]
   }
 }

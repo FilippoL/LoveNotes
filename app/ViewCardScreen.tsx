@@ -1,330 +1,99 @@
-import React, { useEffect, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  ActivityIndicator,
-  TouchableOpacity,
-  Alert,
-  Platform,
-} from 'react-native';
-import { Audio } from 'expo-av';
-import * as Sharing from 'expo-sharing';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as FileSystem from 'expo-file-system/legacy';
-import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAuth } from '../contexts/AuthContext';
-import { usePartner } from '../contexts/PartnerContext';
-import { cardService } from '../services/cards';
-import { encryptionService } from '../services/encryption';
-import { partnerService } from '../services/partner';
+import * as MediaLibrary from 'expo-media-library';
+import * as Sharing from 'expo-sharing';
+import { captureRef } from 'react-native-view-shot';
+import { Button, COLORS, confirm, Screen, useAction } from '../components/ui';
+import { useSession } from '../contexts/Session';
+import { decrypt, deleteCard, getCard } from '../services/cards';
+import { encodeBase64, encodeUTF8 } from '../services/crypto';
 import type { Card } from '../types';
 
 export default function ViewCardScreen({ route, navigation }: any) {
   const { cardId } = route.params;
-  const { user } = useAuth();
-  const { partner } = usePartner();
+  const { link } = useSession();
   const [card, setCard] = useState<Card | null>(null);
-  const [decryptedContent, setDecryptedContent] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [sound, setSound] = useState<Audio.Sound | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [savingImage, setSavingImage] = useState(false);
+  const [text, setText] = useState<string | null>(null);
+  const [audio, setAudio] = useState<string | null>(null);
+  const player = useAudioPlayer(audio);
+  const { playing, didJustFinish } = useAudioPlayerStatus(player);
+  const frame = useRef<View>(null);
+  const { busy, run } = useAction();
 
   useEffect(() => {
-    loadCard();
-    return () => {
-      // Cleanup sound on unmount
-      if (sound) {
-        sound.unloadAsync();
-      }
-    };
-  }, [cardId]);
-
-  const loadCard = async () => {
-    if (!user?.partnerId || !partner) return;
-
-    try {
-      const cardData = await cardService.getCard(cardId);
-      if (!cardData) {
-        Alert.alert('Error', 'Card not found');
-        navigation.goBack();
-        return;
-      }
-
-      setCard(cardData);
-
-      // Decrypt if text card
-      if (cardData.contentType === 'text') {
-        const partnerPublicKey = await partnerService.getPartnerPublicKey(
-          user.id,
-          user.partnerId
-        );
-        const sharedSecret = await encryptionService.getSharedSecret(
-          user.partnerId,
-          partnerPublicKey
-        );
-        const decrypted = await cardService.decryptCard(cardData, sharedSecret);
-        setDecryptedContent(decrypted);
-      }
-    } catch (error: any) {
-      Alert.alert('Error', error.message || 'Failed to load card');
-      navigation.goBack();
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handlePlayVoice = async () => {
-    if (!card?.encryptedContent) return;
-
-    try {
-      if (sound) {
-        await sound.unloadAsync();
-      }
-
-      // Decode encrypted voice data from Firestore (stored as base64 string)
-      const encryptedData = decodeBase64(card.encryptedContent);
-
-      // Extract nonce (first 24 bytes) and encrypted data
-      const nonce = encryptedData.slice(0, 24);
-      const encrypted = encryptedData.slice(24);
-
-      // Get shared secret
-      const partnerPublicKey = await partnerService.getPartnerPublicKey(
-        user!.id,
-        user!.partnerId!
-      );
-      const sharedSecret = await encryptionService.getSharedSecret(
-        user!.partnerId!,
-        partnerPublicKey
-      );
-
-      // Decrypt
-      const decrypted = await encryptionService.decryptVoiceFile(
-        encrypted,
-        nonce,
-        sharedSecret
-      );
-
-      // Write decrypted audio to temporary file for playback
-      // React Native doesn't support Blob/URL.createObjectURL
-      // Use the stored audio format or default to .m4a
-      const audioFormat = card.audioFormat || '.m4a';
-      const tempFileUri = `${FileSystem.cacheDirectory}${Date.now()}${audioFormat}`;
-      const base64Decrypted = encodeBase64(decrypted);
-      await FileSystem.writeAsStringAsync(tempFileUri, base64Decrypted, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-
-      // Play audio from file URI
-      const { sound: newSound } = await Audio.Sound.createAsync(
-        { uri: tempFileUri },
-        { shouldPlay: true }
-      );
-      
-      // Clean up temp file after playback finishes
-      newSound.setOnPlaybackStatusUpdate(async (status: any) => {
-        if (status.didJustFinish) {
-          setIsPlaying(false);
-          try {
-            await FileSystem.deleteAsync(tempFileUri, { idempotent: true });
-          } catch (e) {
-            // Ignore cleanup errors
-          }
-        }
-      });
-
-      setSound(newSound);
-      setIsPlaying(true);
-
-      newSound.setOnPlaybackStatusUpdate((status: any) => {
-        if (status.didJustFinish) {
-          setIsPlaying(false);
-        }
-      });
-    } catch (error: any) {
-      Alert.alert('Error', 'Failed to play voice message');
-    }
-  };
-
-  const handleStopVoice = async () => {
-    if (sound) {
-      await sound.stopAsync();
-      setIsPlaying(false);
-    }
-  };
-
-  const handleSaveAsImage = async () => {
-    if (!card || !decryptedContent) {
-      Alert.alert('Error', 'Card content not available');
-      return;
-    }
-
-    setSavingImage(true);
-    try {
-      // Create a text representation of the card
-      const cardText = card.contentType === 'text'
-        ? decryptedContent
-        : 'Voice Message Card';
-      
-      const date = new Date(card.createdAt).toLocaleDateString();
-      const shareText = `LoveNotes Card\n\n${cardText}\n\nDate: ${date}${card.templateUsed ? `\nTemplate: ${card.templateUsed}` : ''}`;
-
-      // Share the card content
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync({
-          message: shareText,
-          mimeType: 'text/plain',
-        });
+    if (!link) return;
+    let file: string | null = null;
+    (async () => {
+      const loaded = await getCard(cardId);
+      const data = decrypt(loaded.sealed, link);
+      if (loaded.card.type === 'text') {
+        setText(encodeUTF8(data));
       } else {
-        Alert.alert('Sharing Unavailable', 'Sharing is not available on this device');
+        file = `${FileSystem.cacheDirectory}${cardId}.m4a`;
+        await FileSystem.writeAsStringAsync(file, encodeBase64(data), { encoding: 'base64' });
+        setAudio(file);
       }
-    } catch (error: any) {
-      console.error('Error sharing card:', error);
-      Alert.alert('Error', error.message || 'Failed to share card');
-    } finally {
-      setSavingImage(false);
-    }
+      setCard(loaded.card);
+    })().catch((error) => {
+      Alert.alert('Could not open this card', error.message);
+      navigation.goBack();
+    });
+    // The decrypted recording does not stay on disk.
+    return () => {
+      if (file) FileSystem.deleteAsync(file, { idempotent: true });
+    };
+  }, [cardId, link]);
+
+  if (!card || !link) return <ActivityIndicator style={styles.loading} size="large" color={COLORS.primary} />;
+
+  const snapshot = () => captureRef(frame, { format: 'png', quality: 1 });
+
+  const save = () =>
+    run(async () => {
+      if (!(await MediaLibrary.requestPermissionsAsync(true)).granted) {
+        throw new Error('Allow photo access to save the image');
+      }
+      await MediaLibrary.saveToLibraryAsync(await snapshot());
+      Alert.alert('Saved', 'The image is in your gallery.');
+    });
+
+  const share = () => run(async () => Sharing.shareAsync(await snapshot(), { mimeType: 'image/png' }));
+
+  const play = async () => {
+    if (playing) return player.pause();
+    if (didJustFinish) await player.seekTo(0);
+    player.play();
   };
 
-  if (loading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#6366f1" />
-      </View>
+  const remove = () =>
+    confirm('Delete this note?', 'Your partner will no longer be able to draw it.', 'Delete', () =>
+      run(async () => {
+        await deleteCard(cardId);
+        navigation.goBack();
+      }),
     );
-  }
-
-  if (!card) {
-    return null;
-  }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        <View style={styles.card}>
-        {card.contentType === 'text' ? (
-          <Text style={styles.cardText}>{decryptedContent || 'Loading...'}</Text>
-        ) : (
-          <View style={styles.voiceCard}>
-            <Text style={styles.voiceLabel}>Voice Message</Text>
-            {isPlaying ? (
-              <TouchableOpacity
-                style={styles.playButton}
-                onPress={handleStopVoice}
-              >
-                <Text style={styles.playButtonText}>⏸ Pause</Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                style={styles.playButton}
-                onPress={handlePlayVoice}
-              >
-                <Text style={styles.playButtonText}>▶ Play</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        <Text style={styles.dateLabel}>
-          {new Date(card.createdAt).toLocaleDateString()}
-        </Text>
-        </View>
-
-      <TouchableOpacity
-        style={[styles.saveButton, savingImage && styles.saveButtonDisabled]}
-        onPress={handleSaveAsImage}
-        disabled={savingImage}
-      >
-        {savingImage ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.saveButtonText}>Share Card</Text>
-        )}
-      </TouchableOpacity>
-      </ScrollView>
-    </SafeAreaView>
+    <Screen>
+      <View ref={frame} collapsable={false} style={styles.card}>
+        <Text style={styles.heart}>♥</Text>
+        <Text style={styles.body}>{card.type === 'text' ? text : 'A voice note'}</Text>
+        <Text style={styles.date}>LoveNotes · {card.createdAt.toLocaleDateString()}</Text>
+      </View>
+      {card.type === 'voice' && <Button label={playing ? 'Pause' : 'Play'} onPress={play} />}
+      <Button label="Save as image" busy={busy} onPress={save} />
+      <Button label="Share image" disabled={busy} onPress={share} />
+      {card.creatorId === link.uid && <Button link color={COLORS.danger} label="Delete note" onPress={remove} />}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  content: {
-    padding: 24,
-  },
-  card: {
-    backgroundColor: '#f9fafb',
-    borderRadius: 16,
-    padding: 24,
-    marginBottom: 24,
-    minHeight: 200,
-    justifyContent: 'center',
-  },
-  cardText: {
-    fontSize: 18,
-    lineHeight: 28,
-    color: '#333',
-    textAlign: 'center',
-  },
-  voiceCard: {
-    alignItems: 'center',
-  },
-  voiceLabel: {
-    fontSize: 16,
-    color: '#666',
-    marginBottom: 16,
-  },
-  playButton: {
-    backgroundColor: '#6366f1',
-    paddingHorizontal: 32,
-    paddingVertical: 16,
-    borderRadius: 8,
-  },
-  playButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  templateLabel: {
-    fontSize: 12,
-    color: '#999',
-    marginTop: 16,
-    textAlign: 'center',
-  },
-  dateLabel: {
-    fontSize: 12,
-    color: '#999',
-    marginTop: 8,
-    textAlign: 'center',
-  },
-  saveButton: {
-    backgroundColor: '#6366f1',
-    borderRadius: 8,
-    padding: 16,
-    alignItems: 'center',
-    marginTop: 16,
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
-  saveButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  loading: { flex: 1 },
+  card: { backgroundColor: '#eef2ff', borderRadius: 24, padding: 32, minHeight: 280, justifyContent: 'center', gap: 24 },
+  heart: { fontSize: 32, color: COLORS.primary, textAlign: 'center' },
+  body: { fontSize: 20, lineHeight: 30, color: COLORS.text, textAlign: 'center' },
+  date: { fontSize: 12, color: COLORS.muted, textAlign: 'center' },
 });
-
