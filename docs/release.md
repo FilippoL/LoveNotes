@@ -26,10 +26,12 @@ controlled by the security rules.
 
 ## Each release
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+Merge to `main`. The workflow tests, builds, signs and publishes the next patch
+version. Installed apps offer the update the next time they start.
 
-The workflow tests, builds, signs and publishes `LoveNotes-v1.0.0.apk`. Installed
-apps offer the update the next time they start.
+For a new minor or major version, push the tag yourself:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
