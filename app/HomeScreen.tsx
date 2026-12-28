@@ -1,401 +1,135 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  ScrollView,
-  ActivityIndicator,
-  Alert,
-  Image,
-  Dimensions,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAuth } from '../contexts/AuthContext';
-import { usePartner } from '../contexts/PartnerContext';
-import { cardService } from '../services/cards';
-import { encryptionService } from '../services/encryption';
-import { partnerService } from '../services/partner';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, AppState } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { Button, confirm, Note, Row, Screen, Tile, Title, useAction } from '../components/ui';
+import { useTheme } from '../components/theme';
+import { useSession } from '../contexts/Session';
+import * as cards from '../services/cards';
+import { errorMessage } from '../services/errors';
+import { markSeen, scheduleDrawReady, startAlerts } from '../services/notify';
+import { breakup } from '../services/partner';
+import { COOLDOWN_MS } from '../services/timing';
 import type { Card } from '../types';
 
 export default function HomeScreen({ navigation }: any) {
-  const { user } = useAuth();
-  const { partner, connectionStatus } = usePartner();
-  const [recentCards, setRecentCards] = useState<Card[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hasCards, setHasCards] = useState<boolean | null>(null);
-  const [cooldownInfo, setCooldownInfo] = useState<{
-    allowed: boolean;
-    remainingMinutes: number;
-    remainingSeconds: number;
-  } | null>(null);
-  const hasNavigatedRef = useRef(false);
-  const hasLoadedRef = useRef(false);
+  const { phase, profile, partner, link, keyMismatch } = useSession();
+  const { colors } = useTheme();
+  const [theirs, setTheirs] = useState<Card[]>([]);
+  const [readyAt, setReadyAt] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  const { busy, run } = useAction();
 
   useEffect(() => {
-    // Give state time to sync after navigation from Connect screen
-    const timeoutId = setTimeout(() => {
-      if (connectionStatus !== 'connected' || !user?.partnerId) {
-        if (!hasNavigatedRef.current) {
-          hasNavigatedRef.current = true;
-          hasLoadedRef.current = false;
-          navigation.replace('Connect');
-        }
-        return;
-      } else {
-        hasNavigatedRef.current = false;
-      }
+    startAlerts().catch(() => {}); // alerts are a bonus, never a blocker
+  }, []);
 
-      // Load data when conditions are met
-      if (connectionStatus === 'connected' && user?.partnerId) {
-        if (!hasLoadedRef.current) {
-          hasLoadedRef.current = true;
-          loadRecentCards();
-          checkHasCards();
-          checkCooldown();
-        }
-      } else {
-        hasLoadedRef.current = false;
-      }
-    }, 500); // Wait 500ms for state to sync
-
-    return () => clearTimeout(timeoutId);
-  }, [connectionStatus, user?.partnerId]);
-
-  const loadRecentCards = async () => {
-    if (!user?.partnerId) return;
-
-    try {
-      const draws = await cardService.getRecentDraws(user.partnerId, 5);
-      setRecentCards(draws as any);
-    } catch (error) {
-      console.error('Error loading recent cards:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-
-  const checkHasCards = async () => {
-    if (!user?.partnerId) return;
-
-    try {
-      const allCards = await cardService.getAllCards(user.partnerId);
-      setHasCards(allCards.length > 0);
-    } catch (error) {
-      console.error('Error checking cards:', error);
-      setHasCards(null);
-    }
-  };
-
-  const checkCooldown = useCallback(async () => {
-    if (!user?.partnerId || !user?.id) return;
-
-    try {
-      const info = await cardService.checkCooldown(user.partnerId, user.id);
-      setCooldownInfo(info);
-    } catch (error) {
-      console.error('Error checking cooldown:', error);
-      // If index error, set cooldown to allowed (will be checked again when index is ready)
-      setCooldownInfo({ allowed: true, remainingMinutes: 0, remainingSeconds: 0 });
-    }
-  }, [user?.partnerId, user?.id]);
-
-  // Update cooldown display every second when on cooldown
   useEffect(() => {
-    if (!cooldownInfo || cooldownInfo.allowed) return;
+    if (!link) return;
+    let newest: number | null = null;
+    // Only what is on screen counts as seen; a listener also runs in the background.
+    const mark = () => {
+      if (newest !== null && AppState.currentState === 'active') markSeen(link.pairId, newest);
+    };
+    const stop = cards.watchCards(link.pairId, link.partnerId, (next, fromCache) => {
+      setTheirs(next);
+      if (fromCache) return;
+      newest = next[0]?.createdAt.getTime() ?? 0;
+      mark();
+    });
+    const state = AppState.addEventListener('change', mark);
+    return () => {
+      stop();
+      state.remove();
+    };
+  }, [link]);
 
-    const interval = setInterval(() => {
-      setCooldownInfo((prev) => {
-        if (!prev || prev.allowed) return prev;
-        
-        let newSeconds = prev.remainingSeconds - 1;
-        let newMinutes = prev.remainingMinutes;
+  const load = useCallback(() => {
+    if (!link) return;
+    cards
+      .cooldownRemaining(link.uid)
+      .then((remaining) => {
+        setNow(Date.now());
+        setReadyAt(Date.now() + remaining);
+        scheduleDrawReady(remaining).catch(() => {});
+      })
+      .catch((error) => Alert.alert('Could not load', errorMessage(error)));
+  }, [link]);
+  useFocusEffect(load);
 
-        if (newSeconds < 0) {
-          if (newMinutes > 0) {
-            newMinutes -= 1;
-            newSeconds = 59;
-          } else {
-            // Cooldown expired, check again
-            checkCooldown();
-            return { allowed: true, remainingMinutes: 0, remainingSeconds: 0 };
-          }
-        }
+  const waiting = Math.max(0, Math.ceil((readyAt - now) / 1000));
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [waiting > 0]);
 
-        return {
-          allowed: false,
-          remainingMinutes: newMinutes,
-          remainingSeconds: newSeconds,
-        };
-      });
-    }, 1000);
+  const settings = <Button variant="link" label="Settings" icon="settings-outline" onPress={() => navigation.navigate('Settings')} />;
 
-    return () => clearInterval(interval);
-  }, [cooldownInfo?.allowed, cooldownInfo?.remainingMinutes, cooldownInfo?.remainingSeconds, checkCooldown]);
-
-  const handleAddCard = () => {
-    navigation.navigate('CreateCard');
-  };
-
-  const handleDrawCard = async () => {
-    if (!user?.partnerId || !user?.id || !partner) return;
-
-    if (!cooldownInfo?.allowed) {
-      return; // Button should be disabled
-    }
-
-    try {
-      // Get shared secret
-      const partnerPublicKey = await partnerService.getPartnerPublicKey(
-        user.id,
-        user.partnerId
-      );
-      const sharedSecret = await encryptionService.getSharedSecret(
-        user.partnerId,
-        partnerPublicKey
-      );
-
-      // Draw card
-      const card = await cardService.drawRandomCard(
-        user.partnerId,
-        user.id,
-        sharedSecret
-      );
-
-      if (card) {
-        navigation.navigate('ViewCard', { cardId: card.id });
-      } else {
-        Alert.alert('No Cards', 'There are no cards available to draw.');
-      }
-
-      // Refresh cooldown and recent cards
-      await checkCooldown();
-      await loadRecentCards();
-    } catch (error: any) {
-      console.error('Error drawing card:', error);
-      Alert.alert('Error', error.message || 'Failed to draw card. Please try again.');
-    }
-  };
-
-  if (loading) {
+  if (phase === 'ending') {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#6366f1" />
-      </View>
+      <Screen>
+        <Title>Breakup not finished</Title>
+        <Note>The connection is closing. Finish removing the shared notes.</Note>
+        <Button label="Finish" danger busy={busy} onPress={() => run(() => breakup(profile!.pairId!))} />
+        {settings}
+      </Screen>
     );
   }
 
+  if (keyMismatch) {
+    return (
+      <Screen>
+        <Title>Your partner's key changed</Title>
+        <Note>
+          Notes cannot be trusted. Talk to your partner first. If neither of you expected this,
+          disconnect and pair again.
+        </Note>
+        <Button
+          label="Disconnect"
+          danger
+          busy={busy}
+          onPress={() =>
+            confirm('Disconnect?', 'All shared notes are permanently deleted.', 'Disconnect', () =>
+              run(() => breakup(profile!.pairId!)),
+            )
+          }
+        />
+        {settings}
+      </Screen>
+    );
+  }
+
+  const draw = () =>
+    run(async () => {
+      const id = await cards.drawCard(link!);
+      if (id) {
+        // Now, not when Home is next seen: the app may be closed after reading.
+        scheduleDrawReady(COOLDOWN_MS).catch(() => {});
+        navigation.navigate('ViewCard', { cardId: id });
+      }
+      else Alert.alert('Nothing yet', 'Your partner has not written a note.');
+    });
+
+  const unread = theirs.filter((card) => !card.revealed).length;
+  const detail = waiting
+    ? `Again in ${Math.floor(waiting / 60)}m ${waiting % 60}s`
+    : unread ? `${unread} waiting for you` : 'Revisit one of your notes';
+
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.header}>
-        <View style={styles.headerTop}>
-          <Text style={styles.greeting}>Hello, {user?.displayName || user?.email?.split('@')[0] || 'User'}</Text>
-          <TouchableOpacity
-            style={styles.settingsIconButton}
-            onPress={() => navigation.navigate('Settings')}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <Text style={styles.settingsIcon}>⚙️</Text>
-            <Text style={styles.settingsLabel}>Settings</Text>
-          </TouchableOpacity>
-        </View>
-        {partner && (
-          <Text style={styles.partnerName}>Connected with your partner</Text>
-        )}
-      </View>
-
-      <View style={styles.actionsContainer}>
-        <TouchableOpacity 
-          style={styles.actionButton} 
-          onPress={handleAddCard}
-          activeOpacity={0.8}
-        >
-          <View style={styles.iconContainer}>
-            <Image 
-              source={require('../assets/icons/writecard.png')}
-              style={styles.actionButtonIcon}
-              resizeMode="contain"
-            />
-          </View>
-          <Text style={styles.actionButtonText}>Write a Note</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.actionButton,
-            styles.drawButton,
-            (!cooldownInfo?.allowed || loading || hasCards === false) && styles.buttonDisabled,
-          ]}
-          onPress={handleDrawCard}
-          disabled={!cooldownInfo?.allowed || loading || hasCards === false}
-          activeOpacity={0.8}
-        >
-          <View style={styles.iconContainer}>
-            <Image 
-              source={require('../assets/icons/pickcard.png')}
-              style={styles.actionButtonIcon}
-              resizeMode="contain"
-            />
-          </View>
-          <Text style={styles.actionButtonText}>Draw a Note</Text>
-          {cooldownInfo && !cooldownInfo.allowed && (
-            <Text style={styles.cooldownText}>
-              {cooldownInfo.remainingMinutes}m {cooldownInfo.remainingSeconds}s
-            </Text>
-          )}
-        </TouchableOpacity>
-      </View>
-
-      {recentCards.length > 0 && (
-        <View style={styles.recentSection}>
-          <Text style={styles.sectionTitle}>Recent Cards</Text>
-          {recentCards.map((draw: any) => (
-            <TouchableOpacity
-              key={draw.id}
-              style={styles.recentCard}
-              onPress={() => navigation.navigate('ViewCard', { cardId: draw.cardId })}
-            >
-              <Text style={styles.recentCardText}>
-                Card drawn {new Date(draw.drawnAt).toLocaleDateString()}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-
-      </ScrollView>
-    </SafeAreaView>
+    <Screen>
+      <Title>Hello, {profile?.displayName || profile?.email.split('@')[0]}</Title>
+      <Note>Connected with {partner?.displayName || partner?.email}</Note>
+      <Tile icon="create-outline" label="Write a note" color={colors.primary} onPress={() => navigation.navigate('CreateCard')} />
+      <Tile
+        icon="mail-open-outline"
+        label="Draw a note"
+        detail={detail}
+        color={colors.second}
+        disabled={busy || waiting > 0}
+        onPress={draw}
+      />
+      <Row icon="time-outline" title="History" detail="Notes received and written" onPress={() => navigation.navigate('History')} />
+      {settings}
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  header: {
-    padding: 24,
-    paddingTop: 16,
-  },
-  headerTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  greeting: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#333',
-    flex: 1,
-  },
-  settingsIconButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 8,
-    marginLeft: 16,
-    backgroundColor: '#f3f4f6',
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  settingsIcon: {
-    fontSize: 20,
-    marginRight: 4,
-  },
-  settingsLabel: {
-    fontSize: 14,
-    color: '#6366f1',
-    fontWeight: '600',
-  },
-  partnerName: {
-    fontSize: 16,
-    color: '#666',
-  },
-  actionsContainer: {
-    flexDirection: 'column',
-    paddingHorizontal: 16,
-    marginBottom: 32,
-    gap: 16,
-    flex: 1,
-    minHeight: Dimensions.get('window').height * 0.6,
-  },
-  actionButton: {
-    flex: 1,
-    backgroundColor: '#6366f1',
-    borderRadius: 24,
-    padding: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  drawButton: {
-    backgroundColor: '#8b5cf6',
-  },
-  buttonDisabled: {
-    opacity: 0.5,
-  },
-  iconContainer: {
-    width: '100%',
-    height: 150,
-    marginBottom: 16,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  actionButtonIcon: {
-    width: 150,
-    height: 150,
-    tintColor: '#fff',
-  },
-  actionButtonText: {
-    color: '#fff',
-    fontSize: 24,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  cooldownText: {
-    color: '#fff',
-    fontSize: 12,
-    marginTop: 4,
-    opacity: 0.8,
-  },
-  recentSection: {
-    paddingHorizontal: 24,
-    marginBottom: 24,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 16,
-    color: '#333',
-  },
-  recentCard: {
-    backgroundColor: '#f9fafb',
-    borderRadius: 8,
-    padding: 16,
-    marginBottom: 8,
-  },
-  recentCardText: {
-    fontSize: 14,
-    color: '#666',
-  },
-});
-

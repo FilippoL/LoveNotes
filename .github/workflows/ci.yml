@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '25' }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:rules
+
+  release:
+    if: github.event_name == 'push'
+    # Two merges close together must not pick the same version number.
+    concurrency: release
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ vars.EXPO_PUBLIC_FIREBASE_API_KEY }}
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ vars.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_PROJECT_ID }}
+      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ vars.EXPO_PUBLIC_FIREBASE_APP_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Check configuration
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          for v in EXPO_PUBLIC_FIREBASE_API_KEY EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN \
+                   EXPO_PUBLIC_FIREBASE_PROJECT_ID EXPO_PUBLIC_FIREBASE_APP_ID KEYSTORE; do
+            [ -n "${!v}" ] || { echo "::error::$v is not set"; exit 1; }
+          done
+      - run: npm ci
+      # A pushed tag names the version; a merge to main takes the next patch number.
+      # shortcut: versionCode allows patch 0-99, so tag the next minor before then.
+      - name: Set version
+        run: |
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            VERSION=$GITHUB_REF_NAME
+          else
+            last=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            VERSION=${last%.*}.$((${last##*.} + 1))
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          VERSION=$VERSION node -e '
+            const fs = require("fs");
+            const app = require("./app.json");
+            const m = process.env.VERSION.match(/^v(\d+)\.(\d+)\.(\d+)$/);
+            if (!m) throw new Error("Tag must look like v1.2.3");
+            app.expo.version = m.slice(1).join(".");
+            app.expo.android.versionCode = m[1] * 10000 + m[2] * 100 + +m[3];
+            fs.writeFileSync("app.json", JSON.stringify(app, null, 2));
+          '
+      - run: npx expo prebuild --platform android --no-install
+      # The template's 2 GB heap can run out, and Gradle then hangs instead of exiting.
+      - run: ./gradlew assembleRelease -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+        working-directory: android
+      - name: Sign with the release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -o pipefail
+          # The template signs with the public debug key, so sign again.
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          apk="LoveNotes-$VERSION.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-pass env:STORE_PASSWORD \
+            --out "$apk" android/app/build/outputs/apk/release/app-release.apk
+          rm "$RUNNER_TEMP/release.jks"
+          "$tools/apksigner" verify --print-certs "$apk" | tee certs.txt
+          ! grep -q "CN=Android Debug" certs.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" "LoveNotes-$VERSION.apk" --target "$GITHUB_SHA" --generate-notes
