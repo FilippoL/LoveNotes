@@ -1,8 +1,8 @@
 # LoveNotes
 
 A private Android app for two people to exchange text, voice and photo notes, end-to-end
-encrypted. Write notes into a deck; your partner draws one every 15 minutes, and
-none repeats until all have been drawn.
+encrypted. Write notes into a deck; your partner draws a new one every 15 minutes, and
+notes already drawn stay in History.
 
 ## Install
 

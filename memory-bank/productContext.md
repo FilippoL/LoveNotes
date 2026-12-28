@@ -17,7 +17,7 @@ LoveNotes addresses the need for intentional, private appreciation in relationsh
 3. Once connected, user can:
    - **Add**: Create a new card (text or voice) with optional templates
    - **Pick**: Draw a random card from partner's unread deck (15-min cooldown)
-4. Cards cycle through deck completely before reshuffling
+4. Each card is drawn once; read cards are only visible in History
 5. Users can share cards via device share menu
 6. Breakup feature allows clean severance if needed
 

@@ -124,17 +124,10 @@ export async function cooldownRemaining(uid: string): Promise<number> {
   return last ? remainingMs(last, Date.now() + Number(offset ?? 0)) : 0;
 }
 
-/** Draws one of the partner's unread cards. Returns null if they have written none. */
+/** Draws one of the partner's unread cards. Returns null if there is none. */
 export async function drawCard(link: Link): Promise<string | null> {
-  let deck = await cardsBy(link.pairId, link.partnerId, ['isRead', false]);
-  if (deck.length === 0) {
-    deck = await cardsBy(link.pairId, link.partnerId);
-    if (deck.length === 0) return null;
-    // Every card has been read: start the cycle again.
-    const reset = writeBatch(db);
-    for (const card of deck) reset.update(doc(db, 'cards', card.id), { isRead: false });
-    await reset.commit();
-  }
+  const deck = await cardsBy(link.pairId, link.partnerId, ['isRead', false]);
+  if (deck.length === 0) return null;
 
   const card = deck[Math.floor(Math.random() * deck.length)];
   const record = doc(db, 'users', link.uid, 'private', 'draw');

@@ -50,7 +50,6 @@ export default function HomeScreen({ navigation }: any) {
       .then((remaining) => {
         setNow(Date.now());
         setReadyAt(Date.now() + remaining);
-        scheduleDrawReady(remaining).catch(() => {});
       })
       .catch((error) => Alert.alert('Could not load', errorMessage(error)));
   }, [link]);
@@ -62,6 +61,12 @@ export default function HomeScreen({ navigation }: any) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [waiting > 0]);
+
+  const unread = theirs.filter((card) => !card.isRead).length;
+  // No alert when there would be nothing to draw.
+  useEffect(() => {
+    scheduleDrawReady(unread ? readyAt - Date.now() : 0).catch(() => {});
+  }, [readyAt, unread > 0]);
 
   const settings = <Button variant="link" label="Settings" icon="settings-outline" onPress={() => navigation.navigate('Settings')} />;
 
@@ -104,16 +109,15 @@ export default function HomeScreen({ navigation }: any) {
       const id = await cards.drawCard(link!);
       if (id) {
         // Now, not when Home is next seen: the app may be closed after reading.
-        scheduleDrawReady(COOLDOWN_MS).catch(() => {});
+        scheduleDrawReady(unread > 1 ? COOLDOWN_MS : 0).catch(() => {});
         navigation.navigate('ViewCard', { cardId: id });
       }
-      else Alert.alert('Nothing yet', 'Your partner has not written a note.');
+      else Alert.alert('Nothing yet', 'There is no new note from your partner.');
     });
 
-  const unread = theirs.filter((card) => !card.revealed).length;
   const detail = waiting
     ? `Again in ${Math.floor(waiting / 60)}m ${waiting % 60}s`
-    : unread ? `${unread} waiting for you` : 'Revisit one of your notes';
+    : unread ? `${unread} waiting for you` : 'No new notes';
 
   return (
     <Screen>
@@ -125,7 +129,7 @@ export default function HomeScreen({ navigation }: any) {
         label="Draw a note"
         detail={detail}
         color={colors.second}
-        disabled={busy || waiting > 0}
+        disabled={busy || waiting > 0 || !unread}
         onPress={draw}
       />
       <Row icon="time-outline" title="History" detail="Notes received and written" onPress={() => navigation.navigate('History')} />
