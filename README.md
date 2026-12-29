@@ -2,7 +2,8 @@
 
 A private Android app for two people to exchange text, voice and photo notes, end-to-end
 encrypted. Write notes into a deck; your partner draws a new one every 15 minutes, and
-notes already drawn stay in History.
+notes already drawn stay in History. Built for personal use; first committed in December
+2025, with releases since December 2026.
 
 ## Install
 
@@ -43,6 +44,13 @@ Checks:
 ```bash
 npm run typecheck && npm run lint && npm test && npm run test:rules
 ```
+
+## Layout
+
+- `app/` - screens
+- `services/` - crypto, keys, cards, media and Firebase access
+- `components/`, `contexts/` - shared UI and session state
+- `__tests__/`, `tests/rules/` - unit and security-rule tests
 
 ## Deploy
 
