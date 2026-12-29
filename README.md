@@ -50,3 +50,7 @@ See [docs/firebase-setup.md](docs/firebase-setup.md) for the Firebase project an
 [docs/release.md](docs/release.md) for publishing an APK.
 
 [Privacy policy](PRIVACY.md)
+
+## License
+
+MIT, see [LICENSE](LICENSE).
